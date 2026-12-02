@@ -2513,12 +2513,15 @@ function weekRange(d=new Date()){const s=addDays(d,-((d.getDay()-(+S.settings.we
 const sumLogs=(days,type,f)=>{const ks=new Set(days.map(key));return S.logs.filter(l=>l.type===type&&ks.has(l.date)).reduce((a,l)=>a+(f?(+l[f]||0):1),0)};
 const fmtN=n=>(+n).toLocaleString(undefined,{maximumFractionDigits:1});
 
+// Daily page goal comes from your reading routine's name ("Read 1 page", "Read 10 pages"); 20 if it doesn't say
+const pageGoal=()=>{for(const r of S.routines)if(r.cat==='reading'){const m=String(r.name).match(/(\d+)\s*(?:pages?|صفح)/i);if(m&&+m[1]>0)return +m[1]}return 20};
 const DAILY=[
   {id:'pray5',icon:'🕌',t:'Pray all 5 prayers',xp:50,ok:d=>prayersDue(d||new Date()),p:d=>[prayedCount(d),5]},
   {id:'fajr',icon:'🌅',t:'Start strong: pray Fajr',xp:20,ok:d=>prayersDue(d||new Date()),p:d=>[+isDone('prayer:Fajr',d),1]},
   {id:'skin',icon:'🧴',t:'Glow up: finish all skin care',xp:30,ok:d=>catDue(d,'skincare').length>0,p:d=>[catDone(d,'skincare'),catDue(d,'skincare').length]},
-  {id:'move',icon:'💪',t:'Move your body: log a run or workout',xp:40,ok:()=>true,p:d=>[Math.min(1,logsOn(key(d),'run').length+logsOn(key(d),'workout').length),1]},
-  {id:'pages',icon:'📖',t:'Read 20 pages (log them)',xp:30,ok:()=>true,p:d=>[Math.min(20,logsOn(key(d),'read').reduce((a,l)=>a+(+l.pages||0),0)),20]},
+  {id:'move',icon:'💪',t:'Move your body: log a run or workout',xp:40,ok:d=>{d=d||new Date();return S.routines.some(r=>['exercise','running'].includes(r.cat)&&isDue(r,d))||logsOn(key(d),'run').length+logsOn(key(d),'workout').length>0},   // only on days with training, a run or a workout planned (rest days don't count)
+  p:d=>[Math.min(1,logsOn(key(d),'run').length+logsOn(key(d),'workout').length),1]},
+  {id:'pages',icon:'📖',get t(){const n=pageGoal();return `Read ${n} page${n===1?'':'s'} (log ${n===1?'it':'them'})`},xp:30,ok:d=>S.routines.some(r=>r.cat==='reading'&&isDue(r,d||new Date())),p:d=>{const n=pageGoal();return [Math.min(n,logsOn(key(d),'read').reduce((a,l)=>a+(+l.pages||0),0)),n]}},
   {id:'meals',icon:'🥗',t:'Log 3 meals',xp:30,ok:()=>true,p:d=>[Math.min(3,logsOn(key(d),'meal').length),3]},
   {id:'steps',icon:'👣',t:'Walk 8,000 steps',xp:40,ok:()=>Object.keys(S.health).length>0,p:d=>[Math.min(8000,(S.health[key(d)]||{}).steps||0),8000]},
   {id:'five',icon:'⚡',t:'Knock out 5 routines',xp:25,ok:d=>S.routines.filter(r=>isDue(r,d)).length>=5,p:d=>[Math.min(5,S.routines.filter(r=>isDue(r,d)&&isDone(r.id,d)).length),5]},
