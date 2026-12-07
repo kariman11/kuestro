@@ -129,7 +129,7 @@ function streak(r){
 }
 function dayStats(d){
   const due=S.routines.filter(r=>isDue(r,d));let total=due.length,done=due.filter(r=>isDone(r.id,d)).length;
-  if(prayersDue(d)){total+=5;done+=PRAYERS.filter(p=>isDone('prayer:'+p,d)).length}
+  {const pd=prayersOn(d);total+=pd.length;done+=pd.filter(p=>isDone('prayer:'+p,d)).length}
   const ds=dosesOn(d);total+=ds.length;done+=ds.filter(x=>isDone(x.id,d)).length;
   return {total,done,pct:total?Math.round(done/total*100):0};
 }
@@ -229,9 +229,15 @@ function renderToday(){
   if(S.settings.prayers||groups.prayer){
     const app=linkById(S.settings.prayerApp);
     h+=`<div class="card"><div class="sec-h"><span>🕌 Prayer <span class="meta" id="hijri"></span></span><span style="display:flex;gap:6px">${CY().on?`<button class="pill" data-act="goCycle">🌸 Cycle</button>`:''}${app?`<a class="pill" ${linkAttrs(app.url)}>Open ${esc(app.name)}</a>`:''}</span></div>`;
-    if(S.settings.prayers&&isPeriodDay(d)&&CY().pausePrayers)h+=`<div class="li"><span style="font-size:22px">🌸</span><div class="grow"><b>Period day ${periodDayNo(d)}</b><div class="meta">The 5 prayers are paused today. They don’t count against your streaks or quests.</div></div></div>`;
+    if(S.settings.prayers&&CY().pausePrayers&&isPeriodDay(d)){const pd=prayersOn(d),pp=periodOf(k),st=k===pp.s,en=pp.e&&k===pp.e;
+      const opt=(arr,sel)=>arr.map(([v,t])=>`<option value="${v}" ${+sel===v?'selected':''}>${t}</option>`).join('');
+      h+=`<div class="li"><span style="font-size:22px">🌸</span><div class="grow"><b>Period day ${periodDayNo(d)}</b><div class="meta">${pd.length===5?'All 5 prayers count today.':pd.length?`Paused today except ${pd.join(', ')}.`:'The 5 prayers are paused today.'} Paused prayers don’t count against your streaks or quests.</div>
+        ${st?`<label class="meta" style="display:block;margin-top:6px">Started <select data-psplit="sp" style="width:auto;display:inline-block;padding:4px 8px">${opt([[0,'before Fajr time'],[1,'in Fajr time'],[2,'in Dhuhr time'],[3,'in Asr time'],[4,'in Maghrib time'],[5,'in Isha time']],pp.sp==null?0:pp.sp)}</select></label>`:''}
+        ${en?`<label class="meta" style="display:block;margin-top:6px">Ended, praying again from <select data-psplit="ep" style="width:auto;display:inline-block;padding:4px 8px">${opt([[0,'Fajr'],[1,'Dhuhr'],[2,'Asr'],[3,'Maghrib'],[4,'Isha'],[5,'tomorrow']],pp.ep==null?5:pp.ep)}</select></label>`:''}</div></div>`;
+      h+=pd.map(p=>itemHTML('prayer:'+p,p,`<span data-pt="${p}">…</span>`,isDone('prayer:'+p,d))).join('')}
     else if(S.settings.prayers)h+=PRAYERS.map(p=>itemHTML('prayer:'+p,p,`<span data-pt="${p}">…</span>`,isDone('prayer:'+p,d))).join('');
     if(S.settings.prayers&&CY().on&&isToday&&!isPeriodDay(d))h+=`<button class="linkbtn" style="display:block;margin:8px auto 0" data-act="cycStartToday">🌸 My period started today</button>`;
+    else if(S.settings.prayers&&CY().on&&isToday&&openPeriod()&&!(openPeriod().e))h+=`<button class="linkbtn" style="display:block;margin:8px auto 0" data-act="cycEndToday">✓ My period ended today</button>`;
     h+=(groups.prayer||[]).map(rItem).join('')+`</div>`;
   }
   Object.keys(CATS).filter(c=>c!=='prayer'&&c!=='meals'&&groups[c]).forEach(c=>{h+=catCard(c)});
@@ -1154,6 +1160,7 @@ document.addEventListener('change',e=>{
   if(t.id==='tutorAI'){S.lang.ai=t.value;return save()}
   if(t.id==='mFreq'){$('#mWeekly').classList.toggle('hidden',t.value!=='weekly');$('#mEvery').classList.toggle('hidden',t.value!=='interval');return}
   if(t.dataset&&t.dataset.tday!=null){const i=+t.dataset.tday,d=T_().days;if(t.checked&&!d.includes(i))d.push(i);if(!t.checked)T_().days=d.filter(x=>x!==i);syncTrainRoutine();const pv=$('#tPrev');if(pv)pv.innerHTML=tPrevHTML();return save()}
+  if(t.dataset&&t.dataset.psplit){const p=periodOf(key(viewDate));if(p){p[t.dataset.psplit]=+t.value;save();render()}return}
   if(t.id==='tUnit'){T_().unit=t.value;return save()}
   if(t.id==='tRestClock'){T_().restClock=t.checked;return save()}
   if(t.name==='act'&&t.form&&t.form.id==='fLang')return syncDuo();
@@ -1671,7 +1678,17 @@ const pEnd=p=>{const cap=key(addDays(parse(p.s),PMAX-1));if(p.e)return p.e;const
 const periodOf=k=>CY().periods.find(p=>k>=p.s&&k<=pEnd(p));
 const isPeriodDay=d=>{if(!S||!S.cycle||!S.cycle.on)return false;return !!periodOf(key(d))};
 const periodDayNo=d=>{const p=periodOf(key(d));return p?dayDiff(parse(p.s),d)+1:0};
-const prayersDue=d=>!!S.settings.prayers&&!(CY().pausePrayers&&isPeriodDay(d));
+// p.sp = first prayer paused on the start day (0 = whole day), p.ep = first prayer back on the end day (5 = none that day).
+// Without them the whole start/end day is paused, as before.
+function prayersOn(d){if(!S.settings.prayers)return [];if(!(CY().pausePrayers&&isPeriodDay(d)))return PRAYERS;
+  const k=key(d),p=periodOf(k);return PRAYERS.filter((x,i)=>(k===p.s&&p.sp!=null&&i<p.sp)||(p.e&&k===p.e&&p.ep!=null&&i>=p.ep))}
+const prayersDue=d=>prayersOn(d).length>0;
+const prayerPaused=d=>CY().pausePrayers&&isPeriodDay(d)&&prayersOn(d).length<5;
+// Today's default split: prayers whose time has already begun stay (prayed, or owed); the rest pause / come back.
+async function prayerSplitNow(){let t=null;try{t=await prayerTimes(new Date())}catch(e){}
+  const n=new Date(),now=`${pad(n.getHours())}:${pad(n.getMinutes())}`;
+  if(t&&t.Fajr)return PRAYERS.filter(p=>t[p]&&t[p]<=now).length;   // number of prayers whose time has started
+  const k=todayK();let i=0;while(i<5&&isDone('prayer:'+PRAYERS[i],n))i++;return i}
 const openPeriod=()=>CY().periods.find(p=>!p.e&&pEnd(p)>=todayK());
 const avg=a=>a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length):0;
 function cycleStats(){const c=CY(),ps=[...c.periods].sort((a,b)=>a.s<b.s?-1:1);
@@ -1685,8 +1702,12 @@ function cycleStats(){const c=CY(),ps=[...c.periods].sort((a,b)=>a.s<b.s?-1:1);
 const isPredicted=(k,st)=>{if(!st.next)return false;for(let i=0;i<3;i++){const s=key(addDays(st.next,i*st.cyc)),e=key(addDays(st.next,i*st.cyc+st.len-1));if(k>=s&&k<=e)return true}return false};
 function cycStart(k){const c=CY();if(periodOf(k))return toast('That day is already a period day');
   const o=openPeriod();if(o&&o.s<k)o.e=key(addDays(parse(k),-1));
-  c.periods.push({id:uid(),s:k,e:null});sortPeriods();save();toast(c.pausePrayers&&S.settings.prayers?'🌸 Logged. Prayers are paused until it ends':'🌸 Period logged');render()}
-function cycEnd(k){const o=openPeriod();if(!o)return toast('No period in progress');if(k<o.s)return toast('That is before it started');o.e=k;save();toast('Period ended. Prayers are back on Today');render()}
+  const np={id:uid(),s:k,e:null};c.periods.push(np);sortPeriods();
+  if(k===todayK()&&S.settings.prayers){prayerSplitNow().then(n=>{np.sp=n;save();render();if(n>0&&c.pausePrayers)toast(`🌸 Logged. ${PRAYERS.slice(0,n).join(', ')} still count${n===1?'s':''}; the rest are paused. Change it on Today`)})}
+  save();toast(c.pausePrayers&&S.settings.prayers?'🌸 Logged. Prayers are paused until it ends':'🌸 Period logged');render()}
+function cycEnd(k){const o=openPeriod();if(!o)return toast('No period in progress');if(k<o.s)return toast('That is before it started');o.e=k;
+  if(k===todayK()&&S.settings.prayers){prayerSplitNow().then(n=>{o.ep=Math.max(0,n-1);save();render()})}
+  save();toast('Period ended. Prayers are back on Today');render()}
 function renderCycle(){
   const c=CY(),box=$('#cycleBody');let h='';
   if(!c.on){box.innerHTML=`<div class="card"><h2>🌸 Cycle tracker</h2><p class="meta">Log your period and Kuestro pauses the 5 prayers on those days, so they don’t break your streaks or quests. It also predicts your next period from your history.</p><p class="meta">Everything stays on this device (and is encrypted if you set a passcode).</p><button class="btn full mt" data-act="cycOn">Turn on cycle tracking</button></div>`;return}
@@ -2505,7 +2526,7 @@ function periodStats(days){
     if(st.total&&st.done===st.total)P.perfect++;if(st.total&&st.done/st.total>=.5)P.good++;
     if(st.total&&(!P.best||st.pct>P.best.pct))P.best={d,pct:st.pct};
     S.routines.forEach(r=>{if(!isDue(r,d))return;const dn=isDone(r.id,d),o=P.per[r.id]=P.per[r.id]||{r,due:0,dn:0},c=P.cat[r.cat]=P.cat[r.cat]||{due:0,dn:0};o.due++;c.due++;if(dn){o.dn++;c.dn++}});
-    if(prayersDue(d)){const n=prayedCount(d),c=P.cat.prayer=P.cat.prayer||{due:0,dn:0};P.prDue+=5;P.pr+=n;if(n===5)P.pr5++;c.due+=5;c.dn+=n}
+    if(prayersDue(d)){const pd=prayersOn(d),n=pd.filter(p=>isDone('prayer:'+p,d)).length,c=P.cat.prayer=P.cat.prayer||{due:0,dn:0};P.prDue+=pd.length;P.pr+=n;if(n===pd.length)P.pr5++;c.due+=pd.length;c.dn+=n}
     dosesOn(d).forEach(x=>{const c=P.cat.meds=P.cat.meds||{due:0,dn:0};c.due++;if(isDone(x.id,d))c.dn++});
   });
   const ks=new Set(days.map(key)),L=S.logs.filter(l=>ks.has(l.date)),sum=(t,f)=>L.filter(l=>l.type===t).reduce((a,l)=>a+(f?(+l[f]||0):1),0);
@@ -2570,8 +2591,8 @@ const fmtN=n=>(+n).toLocaleString(undefined,{maximumFractionDigits:1});
 // Daily page goal comes from your reading routine's name ("Read 1 page", "Read 10 pages"); 20 if it doesn't say
 const pageGoal=()=>{for(const r of S.routines)if(r.cat==='reading'){const m=String(r.name).match(/(\d+)\s*(?:pages?|صفح)/i);if(m&&+m[1]>0)return +m[1]}return 20};
 const DAILY=[
-  {id:'pray5',icon:'🕌',t:'Pray all 5 prayers',xp:50,ok:d=>prayersDue(d||new Date()),p:d=>[prayedCount(d),5]},
-  {id:'fajr',icon:'🌅',t:'Start strong: pray Fajr',xp:20,ok:d=>prayersDue(d||new Date()),p:d=>[+isDone('prayer:Fajr',d),1]},
+  {id:'pray5',icon:'🕌',get t(){const n=prayersOn(new Date()).length;return n===5?'Pray all 5 prayers':`Pray today’s ${n} prayer${n===1?'':'s'}`},xp:50,ok:d=>prayersDue(d||new Date()),p:d=>{const pd=prayersOn(d);return [pd.filter(p=>isDone('prayer:'+p,d)).length,pd.length]}},
+  {id:'fajr',icon:'🌅',t:'Start strong: pray Fajr',xp:20,ok:d=>prayersOn(d||new Date()).includes('Fajr'),p:d=>[+isDone('prayer:Fajr',d),1]},
   {id:'skin',icon:'🧴',t:'Glow up: finish all skin care',xp:30,ok:d=>catDue(d,'skincare').length>0,p:d=>[catDone(d,'skincare'),catDue(d,'skincare').length]},
   {id:'move',icon:'💪',t:'Move your body: log a run or workout',xp:40,ok:d=>{d=d||new Date();return S.routines.some(r=>['exercise','running'].includes(r.cat)&&isDue(r,d))||logsOn(key(d),'run').length+logsOn(key(d),'workout').length>0},   // only on days with training, a run or a workout planned (rest days don't count)
   p:d=>[Math.min(1,logsOn(key(d),'run').length+logsOn(key(d),'workout').length),1]},
