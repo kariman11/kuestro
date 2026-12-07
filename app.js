@@ -318,13 +318,16 @@ function nudgeBannerHTML(){
   if(!dayTotals(k).n)lines.push('🥗 No meals logged yet');
   return `<div class="card nudge"><div class="sec-h"><span>🌙 The day is almost over</span><button class="pill" data-nact="dismiss">Got it</button></div><div class="meta">Take a minute to log today’s progress:</div>${lines.map(l=>`<div class="nl">${l}</div>`).join('')}</div>`;
 }
-async function nudgeNotify(){   // generic text on purpose: it can show on a locked screen
+// One way to send every alert. silent:false + vibrate asks for the system sound and haptics; on iPhone the
+// sound then follows Settings → Notifications → Kuestro, and Apple Watch mirrors it while the iPhone is locked.
+async function notify(title,body,tag){
   if(!('Notification' in window)||Notification.permission!=='granted')return false;
-  const opts={body:'Time to log today’s progress ✨',tag:'kuestro-nudge',icon:'icon-192.png',badge:'icon-192.png'};
+  const opts={body,tag,renotify:true,silent:false,vibrate:[200,100,200],icon:'icon-192.png',badge:'icon-192.png'};
   try{const reg=await (navigator.serviceWorker&&navigator.serviceWorker.getRegistration?navigator.serviceWorker.getRegistration():null);
-    if(reg&&reg.showNotification)await reg.showNotification('🌙 Kuestro',opts);else new Notification('🌙 Kuestro',opts);return true}
-  catch(e){try{new Notification('🌙 Kuestro',opts);return true}catch(e2){return false}}
+    if(reg&&reg.showNotification)await reg.showNotification(title,opts);else new Notification(title,opts);return true}
+  catch(e){try{new Notification(title,opts);return true}catch(e2){return false}}
 }
+const nudgeNotify=()=>notify('🌙 Kuestro','Time to log today’s progress ✨','kuestro-nudge');   // generic text on purpose: it can show on a locked screen
 function nudgeTick(){
   if(!S)return;const n=nudgeState();
   if(n&&document.hidden&&S.settings.nudgeNote!==n.k){S.settings.nudgeNote=n.k;save();nudgeNotify()}
@@ -338,7 +341,12 @@ function nudgeHTML(){
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-nudge="on" ${nudgeOn()?'checked':''}> Remind me to log my day</label>
     <label class="f">Remind me at</label><input type="time" data-nudge="time" value="${nudgeAt()}">
     <div class="row mt"><button type="button" class="btn ghost" data-nact="ics">📅 Add a daily alert to my calendar</button>${perm==='default'?`<button type="button" class="btn ghost" data-nact="perm">🔔 Allow notifications</button>`:perm==='granted'?`<button type="button" class="btn ghost" data-nact="test">Send a test alert</button>`:''}</div>
-    <p class="meta mt">${note}</p><p class="meta"><b>Tip:</b> the calendar alert is the only one that can ring when Kuestro is fully closed. Open the downloaded file once and your calendar adds a daily alert.</p>`;
+    <p class="meta mt">${note}</p><p class="meta"><b>Tip:</b> the calendar alert is the only one that can ring when Kuestro is fully closed. Open the downloaded file once and your calendar adds a daily alert.</p>
+    <details><summary>⌚ Sound on Apple Watch</summary><ol class="meta">
+      <li>iPhone: <b>Settings → Notifications → Kuestro</b> → turn on <b>Allow Notifications</b> and <b>Sounds</b>.</li>
+      <li>iPhone <b>Watch</b> app → <b>Notifications</b> → scroll to <b>Kuestro</b> → <b>Mirror my iPhone</b> (or on).</li>
+      <li>Watch: swipe up (or press the side button) and turn <b>off the bell</b> (Silent Mode) to hear a sound; otherwise you only feel a tap.</li>
+      <li>The Watch only gets alerts while the iPhone is <b>locked</b>. With the iPhone unlocked in your hand, it plays on the iPhone.</li></ol></details>`;
 }
 function nudgeIcs(){
   const L=icsHead('Kuestro evening check-in'),t=nudgeAt().replace(':',''),url=location.href.split('#')[0].split('?')[0];
@@ -1134,6 +1142,7 @@ document.addEventListener('change',e=>{
   if(t.id==='mFreq'){$('#mWeekly').classList.toggle('hidden',t.value!=='weekly');$('#mEvery').classList.toggle('hidden',t.value!=='interval');return}
   if(t.dataset&&t.dataset.tday!=null){const i=+t.dataset.tday,d=T_().days;if(t.checked&&!d.includes(i))d.push(i);if(!t.checked)T_().days=d.filter(x=>x!==i);syncTrainRoutine();const pv=$('#tPrev');if(pv)pv.innerHTML=tPrevHTML();return save()}
   if(t.id==='tUnit'){T_().unit=t.value;return save()}
+  if(t.id==='tRestClock'){T_().restClock=t.checked;return save()}
   if(t.name==='act'&&t.form&&t.form.id==='fLang')return syncDuo();
   if(t.id==='lockAfter'){S.settings.lockAfter=+t.value;return save()}
   if(t.name==='ltype'){const[ph,help]=LINK_HELP[t.value];const f=t.form;f.val.placeholder=ph;$('#linkHelp').innerHTML=help;return}
@@ -1884,10 +1893,12 @@ function stopSetTimer(markDone){
 function tickSetTimer(){
   if(!STIM)return;const left=Math.max(0,Math.ceil((STIM.end-Date.now())/1000));
   const b=document.querySelector(`[data-setdone="${STIM.ei}:${STIM.si}"]`);if(b)b.textContent=fmtSec(left);
-  if(left<=0){stopSetTimer(true);toast('Time! Set done 💪')}
+  if(left<=0){stopSetTimer(true);toast('Time! Set done 💪');notify('⏱️ Set done','Time! Rest starts now 💪','kuestro-timer')}
 }
 function startRest(sec){
   stopRest();if(!sec)return;REST={end:Date.now()+sec*1000};
+  if('Notification' in window&&Notification.permission==='default'&&!S.settings.restAsked){S.settings.restAsked=1;save();try{Notification.requestPermission()}catch(e){}}
+  if(T_().restClock)location.href='shortcuts://run-shortcut?name='+encodeURIComponent('Kuestro Rest')+'&input=text&text='+sec;   // iPhone Clock timer: rings even when locked, and on Apple Watch
   REST.iv=setInterval(tickRest,250);tickRest();
 }
 function stopRest(){if(REST){clearInterval(REST.iv);REST=null}const b=$('#restBar');if(b)b.classList.add('hidden')}
@@ -1895,7 +1906,7 @@ function tickRest(){
   const b=$('#restBar');if(!REST||!b)return;const left=Math.max(0,Math.ceil((REST.end-Date.now())/1000));
   b.classList.remove('hidden');
   b.innerHTML=`<span>⏱️ Rest <b>${Math.floor(left/60)}:${pad(left%60)}</b></span><button class="pill" data-act="restAdd">+15s</button><button class="pill" data-act="restSkip">Skip</button>`;
-  if(left<=0){stopRest();if(navigator.vibrate)navigator.vibrate([200,100,200]);playSound('workout');toast('Rest over. Next set! 💪')}
+  if(left<=0){const late=Date.now()-REST.end>5000;stopRest();if(late)return toast('Rest is over');if(navigator.vibrate)navigator.vibrate([200,100,200]);playSound('workout');toast('Rest over. Next set! 💪');notify('⏱️ Rest over','Next set! 💪','kuestro-timer')}
 }
 function weekPlanPreview(){
   // project the rotation onto the next 7 days
@@ -1948,7 +1959,12 @@ function renderTrain(){
 function renderTrainEdit(){
   const T=T_();
   let h=`<div class="card"><h2>Training schedule</h2><p class="meta">How do you train? <b>Weight</b> is your current working weight: it goes up by itself when you lift more, and Kuestro tells you when it is time to add weight.</p><div class="chips">${[['days','📅 Specific weekdays'],['cycle','🔁 Rotating cycle']].map(([v,l])=>`<label><input type="radio" ${(T.mode||'days')===v?'checked':''}><span data-tmode="${v}">${l}</span></label>`).join('')}</div>${T.mode==='cycle'?cycleEditHTML():`<p class="meta mt">Pick your days. The workouts below rotate across them.</p><div class="chips">${[6,0,1,2,3,4,5].map(i=>`<label><input type="checkbox" data-tday="${i}" ${T.days.includes(i)?'checked':''}><span>${DAYS[i]}</span></label>`).join('')}</div>`}<div class="meta mt">Your next 14 days:</div><div class="tprev" id="tPrev">${tPrevHTML()}</div>
-    <div class="row mt"><div><label class="f">Units</label><select id="tUnit"><option ${T.unit==='kg'?'selected':''}>kg</option><option ${T.unit==='lb'?'selected':''}>lb</option></select></div></div></div>`;
+    <div class="row mt"><div><label class="f">Units</label><select id="tUnit"><option ${T.unit==='kg'?'selected':''}>kg</option><option ${T.unit==='lb'?'selected':''}>lb</option></select></div></div>
+    <label class="mt" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="tRestClock" ${T.restClock?'checked':''}> Also start an iPhone Clock timer for rest</label>
+    <details><summary class="meta">Why and how (works with the phone locked, rings on Apple Watch)</summary><p class="meta">Kuestro’s own rest alert only works while Kuestro is open, because iPhone pauses web apps when you lock the screen. A Clock timer always rings, on the iPhone and the Watch. Set it up once:</p><ol class="meta">
+      <li>Open <b>Shortcuts</b> → <b>+</b> → name it exactly <b>Kuestro Rest</b>.</li>
+      <li>Add <b>Get Numbers from Input</b> (Shortcut Input), then <b>Start Timer</b> for <b>Numbers</b> <b>seconds</b>.</li>
+      <li>Tick the box above. When a rest starts, the timer starts too; swipe back to Kuestro.</li></ol></details></div>`;
   T.plan.forEach((p,di)=>{
     h+=`<div class="card"><div class="row"><span class="rnum" style="flex:0 0 auto">${di+1}</span><input data-pe="${di}::name" value="${esc(p.name)}" placeholder="Workout name"></div>
       <input class="mt" data-pe="${di}::focus" value="${esc(p.focus||'')}" placeholder="Focus, e.g. Chest · Triceps">
