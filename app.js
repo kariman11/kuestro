@@ -976,6 +976,11 @@ document.addEventListener('click',async e=>{
     if(it&&ml&&ml.kind==='monthly'&&it.base&&TLMASTER===ml.id&&!confirm(`Remove “${it.text}” from your monthly list for good?`))return;
     if(it){if(it.done&&it.doneAt)it.list='_deleted';else S.todos.items=S.todos.items.filter(i=>i!==it)}save();return render()}
   if(el=c('[data-tl]')){TL=el.dataset.tl;TLMASTER=null;if(TLFORM!=='new')TLFORM=null;return renderTodos()}
+  if(el=c('[data-tq]')){const [id,d,m]=el.dataset.tq.split('|'),it=S.todos.items.find(i=>i.id===id);if(!it)return;
+    const cur=m?(it.qty||''):qtyOf(it),n=parseFloat(cur)||1,unit=String(cur).replace(/^[\d.,\s]+/,''),nx=Math.max(1,Math.round((n+ +d)*100)/100);
+    setQty(it,nx+(unit?' '+unit:''),!!m);save();return render()}
+  if(el=c('[data-tqty]')){const [id,m]=el.dataset.tqty.split('|'),it=S.todos.items.find(i=>i.id===id);if(!it)return;const l=tlist(it.list),month=l&&l.kind==='monthly'&&it.base&&!m;
+    const v=prompt(`How many “${it.text}”${month?' this month':''}? (e.g. 2, 1.5 kg, 3 packs)`,m?(it.qty||''):qtyOf(it));if(v===null)return;setQty(it,v,!!m);save();return render()}
   if(el=c('[data-toff]')){const it=S.todos.items.find(i=>i.id===el.dataset.toff);if(it){delete it.off;save()}return render()}
   if(el=c('[data-tbase]')){const it=S.todos.items.find(i=>i.id===el.dataset.tbase);if(it){it.base=true;delete it.once;save();toast('Added to your monthly list ✓')}return render()}
   if(el=c('[data-ltpl]')){const [n,e,kd]=el.dataset.ltpl.split('|'),f=$('#fTList');f.name.value=n;f.icon.value=e;f.querySelector(`[name=kind][value=${kd}]`).checked=true;return}
@@ -1055,7 +1060,7 @@ document.addEventListener('click',async e=>{
     case 'smsAll':case 'smsNone':IMPORT.parsed.forEach(p=>{if(!p.dup)p.skip=el.dataset.act==='smsNone'});return renderMoney();
     case 'smsCopyLink':try{await navigator.clipboard.writeText(smsLink());toast('Link copied ✓')}catch(err){toast('Long-press the link to copy it')}return;
     case 'smsSave':{let n=0;IMPORT.parsed.forEach(p=>{if(!p.dup&&!p.skip){addTx(p,'sms');n++}});IMPORT=null;save();renderMoney();return toast(`Imported ${n} transaction${n===1?'':'s'} ✓`)}
-    case 'tLogShop':{const L=tlist(TL),done=S.todos.items.filter(i=>i.list===TL&&i.done),est=done.reduce((a,i)=>a+(+i.price||0)*(parseFloat(i.qty)||1),0);
+    case 'tLogShop':{const L=tlist(TL),done=S.todos.items.filter(i=>i.list===TL&&i.done),est=done.reduce((a,i)=>a+(+i.price||0)*qtyN(i),0);
       const v=parseFloat(prompt(`How much did you spend? (${S.money.cur})`,est?String(Math.round(est*100)/100):''));if(!(v>0))return;
       addTx({date:todayK(),amount:v,type:'expense',cat:/shop|clothes|ملابس/i.test(L.name)&&!/grocer|بقال/i.test(L.name)?'shopping':'groceries',merchant:L.name,raw:'groceries:'+Date.now()},'groceries');if(L.kind!=='monthly')done.forEach(i=>i.list='_cleared');else L.logged=mPeriod(L);save();renderTodos();return toast(`Logged ${fmtMoney(v)} in Money 🛒`)}
     case 'tlAdd':TLFORM=TLFORM==='new'?null:'new';renderTodos();return setTimeout(()=>$('#fTList')?.scrollIntoView({behavior:'smooth',block:'center'}),30);
@@ -1065,7 +1070,7 @@ document.addEventListener('click',async e=>{
     case 'tlReset':{const l=tlist(TL);if(!l||!confirm('Untick everything and start the list again?'))return;S.todos.items.filter(i=>i.list===l.id&&i.done).forEach(i=>{S.todos.items.push({...i,id:uid(),list:'_cleared'});i.done=false;i.doneAt=''});save();return renderTodos()}
     case 'tlDel':{const l=tlist(TL);if(confirm(`Delete “${l.name}” and its items?`)){S.todos.lists=S.todos.lists.filter(x=>x!==l);S.todos.items=S.todos.items.filter(i=>i.list!==l.id||(i.done&&i.doneAt));S.todos.items.forEach(i=>{if(i.list===l.id)i.list='_deleted'});TL='today';save();renderTodos()}return}
     case 'tClear':S.todos.items.forEach(i=>{if(i.list===TL&&i.done)i.list='_cleared'});save();return renderTodos();
-    case 'tShare':{const l=tlist(TL),txt=`${l.icon} ${l.name}\n`+S.todos.items.filter(i=>i.list===l.id&&!i.done).map(i=>`• ${i.text}${i.qty?' ×'+i.qty:''}`).join('\n');
+    case 'tShare':{const l=tlist(TL),txt=`${l.icon} ${l.name}\n`+S.todos.items.filter(i=>i.list===l.id&&!i.done).filter(i=>!mHidden(i)).map(i=>`• ${i.text}${qtyOf(i)?' ×'+qtyOf(i):''}`).join('\n');
       if(navigator.share)navigator.share({title:l.name,text:txt}).catch(()=>{});else navigator.clipboard?.writeText(txt).then(()=>toast('List copied ✓'),()=>toast('Could not copy'));return}
     case 'goMeds':return show('meds');
     case 'goRoutines':return show('routines');
@@ -2192,7 +2197,7 @@ function monthlyReset(){let ch=false;
     if(l.month&&l.month.length===7&&p.slice(0,7)===l.month){l.month=p;ch=true}   // old 'YYYY-MM' marker, same month: no reset
     if(!l.month){l.month=p;ch=true;return}if(l.month===p)return;
     S.todos.items.filter(i=>i.list===l.id).forEach(i=>{if(i.done)S.todos.items.push({...i,id:uid(),list:'_cleared'});
-      if(i.once)i.list='_gone';else{i.done=false;i.doneAt='';delete i.off}});
+      if(i.once)i.list='_gone';else{i.done=false;i.doneAt='';delete i.off;delete i.mq}});
     S.todos.items=S.todos.items.filter(i=>i.list!=='_gone');l.month=p;l.logged='';ch=true});
   if(ch)save()}
 const tlist=id=>S.todos.lists.find(l=>l.id===id);
@@ -2218,11 +2223,18 @@ function todoFilter(q){const n=normTodo(q||'');let hit=false;
   $$('#todosBody [data-tx]').forEach(r=>{const t=r.dataset.tx,show=!n||t.includes(n);r.style.display=show?'':'none';r.classList.toggle('dupmatch',!!n&&t===n);if(n&&t===n)hit=true});
   $$('#todosBody .aisle').forEach(a=>{let nx=a.nextElementSibling,any=false;while(nx&&!nx.classList.contains('aisle')){if(nx.dataset.tx&&nx.style.display!=='none')any=true;nx=nx.nextElementSibling}a.style.display=any?'':'none'});
   const hint=$('#todoHint');if(hint){hint.textContent=hit?'Already on the list ✓ (tap Add to bring it back if it was ticked or removed)':'';hint.classList.toggle('hidden',!hit)}}
+// Quantity: monthly lists can change it for this month only (i.mq = {p: period, q}); the fixed list keeps i.qty
+const qtyOf=i=>{const l=tlist(i.list);return i.mq&&l&&l.kind==='monthly'&&i.mq.p===mPeriod(l)?i.mq.q:(i.qty||'')};
+const qtyN=i=>parseFloat(qtyOf(i))||1;
+function setQty(it,q,master){q=String(q||'').trim().slice(0,12);const l=tlist(it.list);
+  if(l&&l.kind==='monthly'&&it.base&&!master){if(q===String(it.qty||''))delete it.mq;else it.mq={p:mPeriod(l),q}}else{it.qty=q;delete it.mq}}
+const qtyStep=(i,master)=>{const q=master?(i.qty||''):qtyOf(i),ch=!master&&i.mq&&qtyOf(i)!==(i.qty||'');
+  return `<span class="qstep${ch?' ch':''}" title="${ch?'Changed for this month (usual: '+esc(i.qty||'1')+')':'Quantity'}"><button type="button" data-tq="${i.id}|-1${master?'|m':''}" aria-label="Less">−</button><b data-tqty="${i.id}${master?'|m':''}" role="button" aria-label="Edit quantity">${esc(q||'1')}</b><button type="button" data-tq="${i.id}|1${master?'|m':''}" aria-label="More">+</button></span>`};
 function addTodo(listId,text,due,base){const p=parseTodo(text),l=tlist(listId);if(!p.text||!l)return null;const it={id:uid(),list:listId,text:p.text,qty:p.qty,price:p.price,star:p.star,due:due||p.due,done:false,doneAt:'',created:todayK()};if(l.kind==='monthly'){if(base)it.base=true;else it.once=mPeriod(l)}S.todos.items.push(it);return it}
 const dueLabel=d=>{if(!d)return '';const n=dayDiff(new Date(),parse(d));return n<0?`<span class="due late">overdue</span>`:n===0?'<span class="due">today</span>':n===1?'<span class="due">tomorrow</span>':`<span class="due">${parse(d).toLocaleDateString(undefined,{day:'numeric',month:'short'})}</span>`};
 function todoRow(i,showList){const l=tlist(i.list),k=lkind(l),dated=k==='custom';
-  return `<div class="todo ${i.done?'done':''}" data-tx="${esc(normTodo(i.text))}"><button class="tchk" data-todo="${i.id}" aria-label="Done">✓</button><div class="grow"><div class="tt">${esc(i.text)}${i.qty?` <span class="qty">×${esc(i.qty)}</span>`:''}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}${i.once&&!showList?` <span class="pill" style="padding:1px 7px;font-size:11px">this month</span>`:''}</div>${(showList&&l)||i.due||(k==='bucket'&&i.done&&i.doneAt)?`<div class="meta">${showList&&l?esc(l.icon+' '+l.name)+' ':''}${dueLabel(i.done?'':i.due)}${k==='bucket'&&i.done&&i.doneAt?'✨ achieved '+parse(i.doneAt).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):''}</div>`:''}</div>
-    ${i.once&&!i.done&&!showList?`<button class="tb2" data-tbase="${i.id}" aria-label="Keep every month" title="Keep every month">📌</button>`:''}${i.done?'':`<button class="tb2 ${i.star?'on':''}" data-tstar="${i.id}" aria-label="Important">★</button>${dated||i.due?`<button class="tb2" data-tdue="${i.id}" aria-label="Due date">📅</button>`:''}`}<button class="tb2" data-tdel="${i.id}" aria-label="Delete">×</button></div>`}
+  return `<div class="todo ${i.done?'done':''}" data-tx="${esc(normTodo(i.text))}"><button class="tchk" data-todo="${i.id}" aria-label="Done">✓</button><div class="grow"><div class="tt">${esc(i.text)}${!isShopKind(l)&&qtyOf(i)?` <span class="qty" data-tqty="${i.id}" role="button">×${esc(qtyOf(i))}</span>`:''}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}${i.once&&!showList?` <span class="pill" style="padding:1px 7px;font-size:11px">this month</span>`:''}</div>${(showList&&l)||i.due||(k==='bucket'&&i.done&&i.doneAt)?`<div class="meta">${showList&&l?esc(l.icon+' '+l.name)+' ':''}${dueLabel(i.done?'':i.due)}${k==='bucket'&&i.done&&i.doneAt?'✨ achieved '+parse(i.doneAt).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):''}</div>`:''}</div>
+    ${isShopKind(l)&&!i.done?qtyStep(i):''}${i.once&&!i.done&&!showList?`<button class="tb2" data-tbase=""${i.id}" aria-label="Keep every month" title="Keep every month">📌</button>`:''}${i.done?'':`<button class="tb2 ${i.star?'on':''}" data-tstar="${i.id}" aria-label="Important">★</button>${dated||i.due?`<button class="tb2" data-tdue="${i.id}" aria-label="Due date">📅</button>`:''}`}<button class="tb2" data-tdel="${i.id}" aria-label="Delete">×</button></div>`}
 function todoTodayCard(){
   monthlyReset();const due=dueToday(),rest=openTodos().filter(i=>!due.includes(i)&&!['monthly','bucket'].includes(lkind(tlist(i.list)))),items=due.concat(rest),open=items.length;
   if(!S.todos.lists.length)return '';
@@ -2246,11 +2258,11 @@ function renderTodos(){
   h+=`<form id="fTodo" class="card row"><input name="t" placeholder="${ph}" autocomplete="off" enterkeyhint="done">${L?'':`<select name="l" style="flex:0 0 34%">${S.todos.lists.map(l=>`<option value="${l.id}">${esc(l.icon)} ${esc(l.name)}</option>`).join('')}</select>`}<button class="btn" style="flex:0 0 auto">Add</button></form><p id="todoHint" class="meta hidden" style="margin:-6px 4px 10px"></p>`;
   const master=K==='monthly'&&TLMASTER===L.id;
   if(master){const base=S.todos.items.filter(i=>i.list===L.id&&i.base);
-    h+=`<div class="card"><div class="sec-h" style="margin:0"><span>📋 Your monthly list (${base.length})</span><button class="pill" data-act="tlMaster">✓ Done</button></div><p class="meta">These come back every month on day ${mResetDay(L)}. Things you add here stay on the list; × removes them for good.</p>${base.map(i=>`<div class="todo" data-tx="${esc(normTodo(i.text))}"><div class="grow"><div class="tt">${esc(i.text)}${i.qty?` <span class="qty">×${esc(i.qty)}</span>`:''}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}</div></div><button class="tb2" data-tdel="${i.id}" aria-label="Remove">×</button></div>`).join('')||'<div class="empty">Add the things you buy every month.</div>'}</div>`;
+    h+=`<div class="card"><div class="sec-h" style="margin:0"><span>📋 Your monthly list (${base.length})</span><button class="pill" data-act="tlMaster">✓ Done</button></div><p class="meta">These come back every month on day ${mResetDay(L)}. Things you add here stay on the list; × removes them for good. Quantities here are your usual amounts; change one on the normal list to change it for this month only.</p>${base.map(i=>`<div class="todo" data-tx="${esc(normTodo(i.text))}"><div class="grow"><div class="tt">${esc(i.text)}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}</div></div>${qtyStep(i,true)}<button class="tb2" data-tdel="${i.id}" aria-label="Remove">×</button></div>`).join('')||'<div class="empty">Add the things you buy every month.</div>'}</div>`;
     $('#todosBody').innerHTML=h;return}
   const items=L?S.todos.items.filter(i=>i.list===L.id&&!mHidden(i)):S.todos.items.filter(i=>tlist(i.list)&&(i.done?i.doneAt===k&&(i.star||i.due):(i.star||(i.due&&i.due<=k))));
   const open=items.filter(i=>!i.done).sort((a,b)=>(b.star-a.star)||((a.due||'9')>(b.due||'9')?1:-1)),done=items.filter(i=>i.done);
-  const shop=isShopKind(L),cost=a=>a.reduce((s,i)=>s+(+i.price||0)*(parseFloat(i.qty)||1),0);
+  const shop=isShopKind(L),cost=a=>a.reduce((s,i)=>s+(+i.price||0)*qtyN(i),0);
   if(K==='monthly'&&items.length){const ps=parse(mPeriod(L)),fd=x=>x.toLocaleDateString(undefined,{day:'numeric',month:'short'}),mon=mResetDay(L)===1?ps.toLocaleDateString(undefined,{month:'long'}):fd(ps)+' – '+fd(addDays(mNext(L),-1)),all=cost(items),got=cost(done);
     const nx=mNext(L).toLocaleDateString(undefined,{day:'numeric',month:'short'});
     h+=`<div class="card"><div class="sec-h" style="margin:0"><span>🗓️ ${esc(mon)}: ${done.length} of ${items.length} got</span>${all?`<b>${fmtMoney(all)}</b>`:''}</div><div class="bar mt"><i style="width:${Math.round(done.length/items.length*100)}%"></i></div><div class="meta mt">${all?`${fmtMoney(got)} bought · ${fmtMoney(all-got)} to go. `:''}Starts again from your monthly list on ${esc(nx)}. Adding or × here changes this month only.</div></div>`}
