@@ -855,7 +855,13 @@ const SUBMIT={
   fMoneySet(f){S.money.cur=(f.cur.value.trim()||'EGP').toUpperCase().slice(0,5);S.money.budget=Math.max(0,+f.budget.value||0);save();renderMoney();toast('Saved ✓')},
   fWish(f){const n=f.name.value.trim();if(!n)return;let link=f.link.value.trim();if(link&&!/^https?:/i.test(link))link='https://'+link;if(BAD_SCHEME.test(link))link='';
     S.money.wish.push({id:uid(),name:n,price:+f.price.value||0,prio:+f.prio.value||2,link,saved:0,bought:false,created:todayK()});save();renderMoney();toast('Added to wishlist 🎁')},
-  fTodo(f){const lid=f.l?f.l.value:TL,it=addTodo(lid,f.t.value,TL==='today'?todayK():'',TLMASTER===lid);if(!it)return;save();renderTodos();setTimeout(()=>$('#fTodo')?.t.focus(),30)},
+  fTodo(f){const lid=f.l?f.l.value:TL,ex=findDup(lid,f.t.value,TLMASTER===lid);
+    if(ex){const l=tlist(lid),off=l&&l.kind==='monthly'&&ex.base&&ex.off===mPeriod(l)&&TLMASTER!==lid;
+      if(off){delete ex.off;toast(`“${ex.text}” is back on this month’s list`)}
+      else if(ex.done&&TLMASTER!==lid){ex.done=false;ex.doneAt='';toast(`“${ex.text}” is back on your list`)}
+      else{toast(`“${ex.text}” is already on ${TLMASTER===lid?'your monthly list':'the list'}`);todoFilter(f.t.value);return}
+      f.t.value='';save();renderTodos();setTimeout(()=>$('#fTodo')?.t.focus(),30);return}
+    const it=addTodo(lid,f.t.value,TL==='today'?todayK():'',TLMASTER===lid);if(!it)return;save();renderTodos();setTimeout(()=>$('#fTodo')?.t.focus(),30)},
   fTList(f){const n=f.name.value.trim().slice(0,30);if(!n)return toast('Give the list a name');const icon=(f.icon.value.trim()||'📝').slice(0,4),kind=LKINDS[f.kind.value]?f.kind.value:'custom',rday=Math.min(28,Math.max(1,Math.round(+f.rday.value||1)));
     let l=TLFORM==='new'?null:tlist(TLFORM);
     if(l){const was=l.kind;Object.assign(l,{name:n,icon,kind,resetDay:rday});if(kind==='monthly'){if(was!=='monthly')S.todos.items.forEach(i=>{if(i.list===l.id){i.base=true;delete i.once}});l.month=mPeriod(l)}}
@@ -2202,10 +2208,20 @@ function parseTodo(text){
   const m=t.match(/\s(today|tonight|tomorrow|tmrw?)\s*$/i);if(m){due=key(addDays(new Date(),/tom|tmr/i.test(m[1])?1:0));t=t.slice(0,m.index)}
   return {text:t.trim(),qty,star,due,price};
 }
+// The same item twice in one list isn't allowed: "Kitchen roll" = "kitchen  Roll" (qty, price, ! and dates ignored)
+const normTodo=t=>parseTodo(t).text.toLowerCase().replace(/\s+/g,' ').trim();
+function findDup(listId,text,master){const n=normTodo(text),l=tlist(listId);if(!n||!l)return null;
+  return S.todos.items.find(i=>i.list===listId&&normTodo(i.text)===n&&(master?i.base:!(i.once&&mHidden(i))))}
+// Typing in the add box searches the list: rows that don't match hide, an exact match is highlighted
+document.addEventListener('input',e=>{if(S&&e.target.name==='t'&&e.target.closest('#fTodo')&&TL!=='today')todoFilter(e.target.value)});
+function todoFilter(q){const n=normTodo(q||'');let hit=false;
+  $$('#todosBody [data-tx]').forEach(r=>{const t=r.dataset.tx,show=!n||t.includes(n);r.style.display=show?'':'none';r.classList.toggle('dupmatch',!!n&&t===n);if(n&&t===n)hit=true});
+  $$('#todosBody .aisle').forEach(a=>{let nx=a.nextElementSibling,any=false;while(nx&&!nx.classList.contains('aisle')){if(nx.dataset.tx&&nx.style.display!=='none')any=true;nx=nx.nextElementSibling}a.style.display=any?'':'none'});
+  const hint=$('#todoHint');if(hint){hint.textContent=hit?'Already on the list ✓ (tap Add to bring it back if it was ticked or removed)':'';hint.classList.toggle('hidden',!hit)}}
 function addTodo(listId,text,due,base){const p=parseTodo(text),l=tlist(listId);if(!p.text||!l)return null;const it={id:uid(),list:listId,text:p.text,qty:p.qty,price:p.price,star:p.star,due:due||p.due,done:false,doneAt:'',created:todayK()};if(l.kind==='monthly'){if(base)it.base=true;else it.once=mPeriod(l)}S.todos.items.push(it);return it}
 const dueLabel=d=>{if(!d)return '';const n=dayDiff(new Date(),parse(d));return n<0?`<span class="due late">overdue</span>`:n===0?'<span class="due">today</span>':n===1?'<span class="due">tomorrow</span>':`<span class="due">${parse(d).toLocaleDateString(undefined,{day:'numeric',month:'short'})}</span>`};
 function todoRow(i,showList){const l=tlist(i.list),k=lkind(l),dated=k==='custom';
-  return `<div class="todo ${i.done?'done':''}"><button class="tchk" data-todo="${i.id}" aria-label="Done">✓</button><div class="grow"><div class="tt">${esc(i.text)}${i.qty?` <span class="qty">×${esc(i.qty)}</span>`:''}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}${i.once&&!showList?` <span class="pill" style="padding:1px 7px;font-size:11px">this month</span>`:''}</div>${(showList&&l)||i.due||(k==='bucket'&&i.done&&i.doneAt)?`<div class="meta">${showList&&l?esc(l.icon+' '+l.name)+' ':''}${dueLabel(i.done?'':i.due)}${k==='bucket'&&i.done&&i.doneAt?'✨ achieved '+parse(i.doneAt).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):''}</div>`:''}</div>
+  return `<div class="todo ${i.done?'done':''}" data-tx="${esc(normTodo(i.text))}"><button class="tchk" data-todo="${i.id}" aria-label="Done">✓</button><div class="grow"><div class="tt">${esc(i.text)}${i.qty?` <span class="qty">×${esc(i.qty)}</span>`:''}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}${i.once&&!showList?` <span class="pill" style="padding:1px 7px;font-size:11px">this month</span>`:''}</div>${(showList&&l)||i.due||(k==='bucket'&&i.done&&i.doneAt)?`<div class="meta">${showList&&l?esc(l.icon+' '+l.name)+' ':''}${dueLabel(i.done?'':i.due)}${k==='bucket'&&i.done&&i.doneAt?'✨ achieved '+parse(i.doneAt).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):''}</div>`:''}</div>
     ${i.once&&!i.done&&!showList?`<button class="tb2" data-tbase="${i.id}" aria-label="Keep every month" title="Keep every month">📌</button>`:''}${i.done?'':`<button class="tb2 ${i.star?'on':''}" data-tstar="${i.id}" aria-label="Important">★</button>${dated||i.due?`<button class="tb2" data-tdue="${i.id}" aria-label="Due date">📅</button>`:''}`}<button class="tb2" data-tdel="${i.id}" aria-label="Delete">×</button></div>`}
 function todoTodayCard(){
   monthlyReset();const due=dueToday(),rest=openTodos().filter(i=>!due.includes(i)&&!['monthly','bucket'].includes(lkind(tlist(i.list)))),items=due.concat(rest),open=items.length;
@@ -2227,10 +2243,10 @@ function renderTodos(){
   let h=`<div class="tabsx"><button class="${TL==='today'?'on':''}" data-tl="today">⭐ Today <b>${dueToday().length}</b></button>${S.todos.lists.map(l=>`<button class="${TL===l.id?'on':''}" data-tl="${l.id}">${esc(l.icon)} ${esc(l.name)} <b>${S.todos.items.filter(i=>i.list===l.id&&!i.done&&!mHidden(i)).length}</b></button>`).join('')}<button data-act="tlAdd">＋ List</button></div>`;
   if(TLFORM==='new')h+=tListForm();
   const ph=!L?'Add a task for today…':K==='monthly'?(TLMASTER===L.id?'Add to your monthly list… e.g. rice x2 @40':'Add for this month only… e.g. batteries @60'):isShopKind(L)?'Add item… e.g. milk x2 @45':K==='bucket'?'Add a dream… e.g. See the Northern Lights':'Add a task… use ! for important, “tomorrow” for due';
-  h+=`<form id="fTodo" class="card row"><input name="t" placeholder="${ph}" autocomplete="off" enterkeyhint="done">${L?'':`<select name="l" style="flex:0 0 34%">${S.todos.lists.map(l=>`<option value="${l.id}">${esc(l.icon)} ${esc(l.name)}</option>`).join('')}</select>`}<button class="btn" style="flex:0 0 auto">Add</button></form>`;
+  h+=`<form id="fTodo" class="card row"><input name="t" placeholder="${ph}" autocomplete="off" enterkeyhint="done">${L?'':`<select name="l" style="flex:0 0 34%">${S.todos.lists.map(l=>`<option value="${l.id}">${esc(l.icon)} ${esc(l.name)}</option>`).join('')}</select>`}<button class="btn" style="flex:0 0 auto">Add</button></form><p id="todoHint" class="meta hidden" style="margin:-6px 4px 10px"></p>`;
   const master=K==='monthly'&&TLMASTER===L.id;
   if(master){const base=S.todos.items.filter(i=>i.list===L.id&&i.base);
-    h+=`<div class="card"><div class="sec-h" style="margin:0"><span>📋 Your monthly list (${base.length})</span><button class="pill" data-act="tlMaster">✓ Done</button></div><p class="meta">These come back every month on day ${mResetDay(L)}. Things you add here stay on the list; × removes them for good.</p>${base.map(i=>`<div class="todo"><div class="grow"><div class="tt">${esc(i.text)}${i.qty?` <span class="qty">×${esc(i.qty)}</span>`:''}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}</div></div><button class="tb2" data-tdel="${i.id}" aria-label="Remove">×</button></div>`).join('')||'<div class="empty">Add the things you buy every month.</div>'}</div>`;
+    h+=`<div class="card"><div class="sec-h" style="margin:0"><span>📋 Your monthly list (${base.length})</span><button class="pill" data-act="tlMaster">✓ Done</button></div><p class="meta">These come back every month on day ${mResetDay(L)}. Things you add here stay on the list; × removes them for good.</p>${base.map(i=>`<div class="todo" data-tx="${esc(normTodo(i.text))}"><div class="grow"><div class="tt">${esc(i.text)}${i.qty?` <span class="qty">×${esc(i.qty)}</span>`:''}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}</div></div><button class="tb2" data-tdel="${i.id}" aria-label="Remove">×</button></div>`).join('')||'<div class="empty">Add the things you buy every month.</div>'}</div>`;
     $('#todosBody').innerHTML=h;return}
   const items=L?S.todos.items.filter(i=>i.list===L.id&&!mHidden(i)):S.todos.items.filter(i=>tlist(i.list)&&(i.done?i.doneAt===k&&(i.star||i.due):(i.star||(i.due&&i.due<=k))));
   const open=items.filter(i=>!i.done).sort((a,b)=>(b.star-a.star)||((a.due||'9')>(b.due||'9')?1:-1)),done=items.filter(i=>i.done);
@@ -2246,7 +2262,7 @@ function renderTodos(){
   if(shop&&done.length&&!(K==='monthly'&&L.logged===mPeriod(L)))h+=`<button class="btn full" style="margin-bottom:12px" data-act="tLogShop">🧾 Done shopping: log it in Money</button>`;
   if(done.length)h+=`<div class="card"><details ${shop||K==='bucket'?'open':''}><summary style="margin:0">${K==='bucket'?'✨ Achieved':K==='monthly'?'✓ Got this month':'✓ Done'} (${done.length})</summary><div class="mt">${done.map(i=>todoRow(i,!L)).join('')}</div></details>${!L?'':K==='monthly'?`<button class="linkbtn" data-act="tlReset">↺ Start the list again now</button>`:K==='bucket'?'':`<button class="linkbtn" data-act="tClear">Clear done items</button>`}</div>`;
   if(K==='monthly'){const off=S.todos.items.filter(i=>i.list===L.id&&i.base&&i.off===mPeriod(L));
-    if(off.length)h+=`<div class="card"><details><summary style="margin:0">➖ Not this month (${off.length})</summary><div class="mt">${off.map(i=>`<div class="li"><div class="grow">${esc(i.text)}</div><button class="pill" style="flex:0 0 auto" data-toff="${i.id}">↩ Add back</button></div>`).join('')}</div></details></div>`;
+    if(off.length)h+=`<div class="card"><details><summary style="margin:0">➖ Not this month (${off.length})</summary><div class="mt">${off.map(i=>`<div class="li" data-tx="${esc(normTodo(i.text))}"><div class="grow">${esc(i.text)}</div><button class="pill" style="flex:0 0 auto" data-toff="${i.id}">↩ Add back</button></div>`).join('')}</div></details></div>`;
     h+=`<button class="btn ghost full" style="margin-bottom:12px" data-act="tlMaster">📋 Edit my monthly list</button>`}
   if(L&&TLFORM===L.id)h+=tListForm();
   if(L)h+=`<div class="row" style="margin-bottom:12px"><button class="btn ghost" data-act="tShare">📤 Share list</button><button class="btn ghost" data-act="tlEdit">✎ Edit list</button><button class="btn danger" style="flex:0 0 auto" data-act="tlDel">Delete</button></div>`;
