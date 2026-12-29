@@ -145,7 +145,7 @@ function streak(r){
 }
 function dayStats(d){
   const due=S.routines.filter(r=>isDue(r,d));let total=due.length,done=due.filter(r=>isDone(r.id,d)).length;
-  if(prayersDue(d)){total+=5;done+=PRAYERS.filter(p=>isDone('prayer:'+p,d)).length}
+  {const pd=prayersOn(d);total+=pd.length;done+=pd.filter(p=>isDone('prayer:'+p,d)).length}
   const ds=dosesOn(d);total+=ds.length;done+=ds.filter(x=>isDone(x.id,d)).length;
   return {total,done,pct:total?Math.round(done/total*100):0};
 }
@@ -245,9 +245,15 @@ function renderToday(){
   if(S.settings.prayers||groups.prayer){
     const app=linkById(S.settings.prayerApp);
     h+=`<div class="card"><div class="sec-h"><span>🕌 Prayer <span class="meta" id="hijri"></span></span><span style="display:flex;gap:6px">${CY().on?`<button class="pill" data-act="goCycle">🌸 Cycle</button>`:''}${app?`<a class="pill" ${linkAttrs(app.url)}>Open ${esc(app.name)}</a>`:''}</span></div>`;
-    if(S.settings.prayers&&isPeriodDay(d)&&CY().pausePrayers)h+=`<div class="li"><span style="font-size:22px">🌸</span><div class="grow"><b>Period day ${periodDayNo(d)}</b><div class="meta">The 5 prayers are paused today. They don’t count against your streaks or quests.</div></div></div>`;
+    if(S.settings.prayers&&CY().pausePrayers&&isPeriodDay(d)){const pd=prayersOn(d),pp=periodOf(k),st=k===pp.s,en=pp.e&&k===pp.e;
+      const opt=(arr,sel)=>arr.map(([v,t])=>`<option value="${v}" ${+sel===v?'selected':''}>${t}</option>`).join('');
+      h+=`<div class="li"><span style="font-size:22px">🌸</span><div class="grow"><b>Period day ${periodDayNo(d)}</b><div class="meta">${pd.length===5?'All 5 prayers count today.':pd.length?`Paused today except ${pd.join(', ')}.`:'The 5 prayers are paused today.'} Paused prayers don’t count against your streaks or quests.</div>
+        ${st?`<label class="meta" style="display:block;margin-top:6px">Started <select data-psplit="sp" style="width:auto;display:inline-block;padding:4px 8px">${opt([[0,'before Fajr time'],[1,'in Fajr time'],[2,'in Dhuhr time'],[3,'in Asr time'],[4,'in Maghrib time'],[5,'in Isha time']],pp.sp==null?0:pp.sp)}</select></label>`:''}
+        ${en?`<label class="meta" style="display:block;margin-top:6px">Ended, praying again from <select data-psplit="ep" style="width:auto;display:inline-block;padding:4px 8px">${opt([[0,'Fajr'],[1,'Dhuhr'],[2,'Asr'],[3,'Maghrib'],[4,'Isha'],[5,'tomorrow']],pp.ep==null?5:pp.ep)}</select></label>`:''}</div></div>`;
+      h+=pd.map(p=>itemHTML('prayer:'+p,p,`<span data-pt="${p}">…</span>`,isDone('prayer:'+p,d))).join('')}
     else if(S.settings.prayers)h+=PRAYERS.map(p=>itemHTML('prayer:'+p,p,`<span data-pt="${p}">…</span>`,isDone('prayer:'+p,d))).join('');
     if(S.settings.prayers&&CY().on&&isToday&&!isPeriodDay(d))h+=`<button class="linkbtn" style="display:block;margin:8px auto 0" data-act="cycStartToday">🌸 My period started today</button>`;
+    else if(S.settings.prayers&&CY().on&&isToday&&openPeriod()&&!(openPeriod().e))h+=`<button class="linkbtn" style="display:block;margin:8px auto 0" data-act="cycEndToday">✓ My period ended today</button>`;
     h+=(groups.prayer||[]).map(rItem).join('')+`</div>`;
   }
   Object.keys(CATS).filter(c=>c!=='prayer'&&c!=='meals'&&groups[c]).forEach(c=>{h+=catCard(c)});
@@ -1031,6 +1037,8 @@ document.addEventListener('click',async e=>{
     if(it&&ml&&ml.kind==='monthly'&&it.base&&TLMASTER===ml.id&&!confirm(`Remove “${it.text}” from your monthly list for good?`))return;
     if(it){if(it.done&&it.doneAt)it.list='_deleted';else S.todos.items=S.todos.items.filter(i=>i!==it)}save();return render()}
   if(el=c('[data-tl]')){TL=el.dataset.tl;TLMASTER=null;if(TLFORM!=='new')TLFORM=null;return renderTodos()}
+  if(el=c('[data-tevery]')){const it=S.todos.items.find(i=>i.id===el.dataset.tevery);if(!it)return;if(it.every==='week'){delete it.every;delete it.wk}else{it.every='week';it.wk=key(weekRange()[0])}
+    save();toast(it.every==='week'?`🔁 ${it.text}: every week`:`🗓️ ${it.text}: once a month`);return render()}
   if(el=c('[data-tq]')){const [id,d,m]=el.dataset.tq.split('|'),it=S.todos.items.find(i=>i.id===id);if(!it)return;
     const cur=m?(it.qty||''):qtyOf(it),n=parseFloat(cur)||1,unit=String(cur).replace(/^[\d.,\s]+/,''),nx=Math.max(1,Math.round((n+ +d)*100)/100);
     setQty(it,nx+(unit?' '+unit:''),!!m);save();return render()}
@@ -1211,6 +1219,7 @@ document.addEventListener('change',e=>{
   if(t.id==='tutorAI'){S.lang.ai=t.value;return save()}
   if(t.id==='mFreq'){$('#mWeekly').classList.toggle('hidden',t.value!=='weekly');$('#mEvery').classList.toggle('hidden',t.value!=='interval');return}
   if(t.dataset&&t.dataset.tday!=null){const i=+t.dataset.tday,d=T_().days;if(t.checked&&!d.includes(i))d.push(i);if(!t.checked)T_().days=d.filter(x=>x!==i);syncTrainRoutine();const pv=$('#tPrev');if(pv)pv.innerHTML=tPrevHTML();return save()}
+  if(t.dataset&&t.dataset.psplit){const p=periodOf(key(viewDate));if(p){p[t.dataset.psplit]=+t.value;save();render()}return}
   if(t.id==='tUnit'){T_().unit=t.value;return save()}
   if(t.id==='tRestClock'){T_().restClock=t.checked;return save()}
   if(t.name==='act'&&t.form&&t.form.id==='fLang')return syncDuo();
@@ -1728,7 +1737,17 @@ const pEnd=p=>{const cap=key(addDays(parse(p.s),PMAX-1));if(p.e)return p.e;const
 const periodOf=k=>CY().periods.find(p=>k>=p.s&&k<=pEnd(p));
 const isPeriodDay=d=>{if(!S||!S.cycle||!S.cycle.on)return false;return !!periodOf(key(d))};
 const periodDayNo=d=>{const p=periodOf(key(d));return p?dayDiff(parse(p.s),d)+1:0};
-const prayersDue=d=>!!S.settings.prayers&&!(CY().pausePrayers&&isPeriodDay(d));
+// p.sp = first prayer paused on the start day (0 = whole day), p.ep = first prayer back on the end day (5 = none that day).
+// Without them the whole start/end day is paused, as before.
+function prayersOn(d){if(!S.settings.prayers)return [];if(!(CY().pausePrayers&&isPeriodDay(d)))return PRAYERS;
+  const k=key(d),p=periodOf(k);return PRAYERS.filter((x,i)=>(k===p.s&&p.sp!=null&&i<p.sp)||(p.e&&k===p.e&&p.ep!=null&&i>=p.ep))}
+const prayersDue=d=>prayersOn(d).length>0;
+const prayerPaused=d=>CY().pausePrayers&&isPeriodDay(d)&&prayersOn(d).length<5;
+// Today's default split: prayers whose time has already begun stay (prayed, or owed); the rest pause / come back.
+async function prayerSplitNow(){let t=null;try{t=await prayerTimes(new Date())}catch(e){}
+  const n=new Date(),now=`${pad(n.getHours())}:${pad(n.getMinutes())}`;
+  if(t&&t.Fajr)return PRAYERS.filter(p=>t[p]&&t[p]<=now).length;   // number of prayers whose time has started
+  const k=todayK();let i=0;while(i<5&&isDone('prayer:'+PRAYERS[i],n))i++;return i}
 const openPeriod=()=>CY().periods.find(p=>!p.e&&pEnd(p)>=todayK());
 const avg=a=>a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length):0;
 function cycleStats(){const c=CY(),ps=[...c.periods].sort((a,b)=>a.s<b.s?-1:1);
@@ -1742,8 +1761,12 @@ function cycleStats(){const c=CY(),ps=[...c.periods].sort((a,b)=>a.s<b.s?-1:1);
 const isPredicted=(k,st)=>{if(!st.next)return false;for(let i=0;i<3;i++){const s=key(addDays(st.next,i*st.cyc)),e=key(addDays(st.next,i*st.cyc+st.len-1));if(k>=s&&k<=e)return true}return false};
 function cycStart(k){const c=CY();if(periodOf(k))return toast('That day is already a period day');
   const o=openPeriod();if(o&&o.s<k)o.e=key(addDays(parse(k),-1));
-  c.periods.push({id:uid(),s:k,e:null});sortPeriods();save();toast(c.pausePrayers&&S.settings.prayers?'🌸 Logged. Prayers are paused until it ends':'🌸 Period logged');render()}
-function cycEnd(k){const o=openPeriod();if(!o)return toast('No period in progress');if(k<o.s)return toast('That is before it started');o.e=k;save();toast('Period ended. Prayers are back on Today');render()}
+  const np={id:uid(),s:k,e:null};c.periods.push(np);sortPeriods();
+  if(k===todayK()&&S.settings.prayers){prayerSplitNow().then(n=>{np.sp=n;save();render();if(n>0&&c.pausePrayers)toast(`🌸 Logged. ${PRAYERS.slice(0,n).join(', ')} still count${n===1?'s':''}; the rest are paused. Change it on Today`)})}
+  save();toast(c.pausePrayers&&S.settings.prayers?'🌸 Logged. Prayers are paused until it ends':'🌸 Period logged');render()}
+function cycEnd(k){const o=openPeriod();if(!o)return toast('No period in progress');if(k<o.s)return toast('That is before it started');o.e=k;
+  if(k===todayK()&&S.settings.prayers){prayerSplitNow().then(n=>{o.ep=Math.max(0,n-1);save();render()})}
+  save();toast('Period ended. Prayers are back on Today');render()}
 function renderCycle(){
   const c=CY(),box=$('#cycleBody');let h='';
   if(!c.on){box.innerHTML=`<div class="card"><h2>🌸 Cycle tracker</h2><p class="meta">Log your period and Kuestro pauses the 5 prayers on those days, so they don’t break your streaks or quests. It also predicts your next period from your history.</p><p class="meta">Everything stays on this device (and is encrypted if you set a passcode).</p><button class="btn full mt" data-act="cycOn">Turn on cycle tracking</button></div>`;return}
@@ -2254,11 +2277,19 @@ function monthlyReset(){let ch=false;
   S.todos.lists.forEach(l=>{if(l.kind!=='monthly')return;const p=mPeriod(l);
     S.todos.items.forEach(i=>{if(i.list===l.id&&!i.once&&!i.base){i.base=true;ch=true}});   // items from before fixed lists existed
     if(l.month&&l.month.length===7&&p.slice(0,7)===l.month){l.month=p;ch=true}   // old 'YYYY-MM' marker, same month: no reset
-    if(!l.month){l.month=p;ch=true;return}if(l.month===p)return;
-    S.todos.items.filter(i=>i.list===l.id).forEach(i=>{if(i.done)S.todos.items.push({...i,id:uid(),list:'_cleared'});
-      if(i.once)i.list='_gone';else{i.done=false;i.doneAt='';delete i.off;delete i.mq}});
-    S.todos.items=S.todos.items.filter(i=>i.list!=='_gone');l.month=p;l.logged='';ch=true});
+    if(!l.month){l.month=p;ch=true}
+    else if(l.month!==p){
+      S.todos.items.filter(i=>i.list===l.id).forEach(i=>{if(i.done)S.todos.items.push({...i,id:uid(),list:'_cleared',orig:i.id});
+        if(i.once)i.list='_gone';else{i.done=false;i.doneAt='';delete i.off;delete i.mq}});
+      S.todos.items=S.todos.items.filter(i=>i.list!=='_gone');l.month=p;l.logged='';ch=true}
+    // weekly items (bread, eggs…): bought once a week, so their tick clears every new week
+    const wk=key(weekRange()[0]);
+    S.todos.items.forEach(i=>{if(i.list!==l.id||i.every!=='week'||i.wk===wk)return;
+      if(i.done&&i.doneAt<wk){S.todos.items.push({...i,id:uid(),list:'_cleared',orig:i.id});i.done=false;i.doneAt=''}i.wk=wk;ch=true})});
   if(ch)save()}
+const mWeeks=l=>{const s0=parse(mPeriod(l));return Math.max(1,Math.round(dayDiff(s0,mNext(l))/7))};   // ~4 weeks in a month
+const timesBought=i=>{const l=tlist(i.list),st=mPeriod(l);return S.todos.items.filter(x=>x.orig===i.id&&x.done&&x.doneAt>=st).length+(i.done?1:0)};
+const perMonth=i=>i.every==='week'?mWeeks(tlist(i.list)):1;
 const tlist=id=>S.todos.lists.find(l=>l.id===id);
 const openTodos=()=>S.todos.items.filter(i=>!i.done&&tlist(i.list)&&!mHidden(i));
 const dueToday=()=>{const k=todayK();return openTodos().filter(i=>i.star||(i.due&&i.due<=k))};
@@ -2289,10 +2320,10 @@ function setQty(it,q,master){q=String(q||'').trim().slice(0,12);const l=tlist(it
   if(l&&l.kind==='monthly'&&it.base&&!master){if(q===String(it.qty||''))delete it.mq;else it.mq={p:mPeriod(l),q}}else{it.qty=q;delete it.mq}}
 const qtyStep=(i,master)=>{const q=master?(i.qty||''):qtyOf(i),ch=!master&&i.mq&&qtyOf(i)!==(i.qty||'');
   return `<span class="qstep${ch?' ch':''}" title="${ch?'Changed for this month (usual: '+esc(i.qty||'1')+')':'Quantity'}"><button type="button" data-tq="${i.id}|-1${master?'|m':''}" aria-label="Less">−</button><b data-tqty="${i.id}${master?'|m':''}" role="button" aria-label="Edit quantity">${esc(q||'1')}</b><button type="button" data-tq="${i.id}|1${master?'|m':''}" aria-label="More">+</button></span>`};
-function addTodo(listId,text,due,base){const p=parseTodo(text),l=tlist(listId);if(!p.text||!l)return null;const it={id:uid(),list:listId,text:p.text,qty:p.qty,price:p.price,star:p.star,due:due||p.due,done:false,doneAt:'',created:todayK()};if(l.kind==='monthly'){if(base)it.base=true;else it.once=mPeriod(l)}S.todos.items.push(it);return it}
+function addTodo(listId,text,due,base){const p=parseTodo(text),l=tlist(listId);if(!p.text||!l)return null;const it={id:uid(),list:listId,text:p.text,qty:p.qty,price:p.price,star:p.star,due:due||p.due,done:false,doneAt:'',created:todayK()};if(l.kind==='monthly'){if(base)it.base=true;else it.once=mPeriod(l);if(base&&/\s(weekly|every week|أسبوعي)\s*$/i.test(' '+text)){it.every='week';it.wk=key(weekRange()[0]);it.text=it.text.replace(/\s*(weekly|every week|أسبوعي)\s*$/i,'')}}S.todos.items.push(it);return it}
 const dueLabel=d=>{if(!d)return '';const n=dayDiff(new Date(),parse(d));return n<0?`<span class="due late">overdue</span>`:n===0?'<span class="due">today</span>':n===1?'<span class="due">tomorrow</span>':`<span class="due">${parse(d).toLocaleDateString(undefined,{day:'numeric',month:'short'})}</span>`};
 function todoRow(i,showList){const l=tlist(i.list),k=lkind(l),dated=k==='custom';
-  return `<div class="todo ${i.done?'done':''}" data-tx="${esc(normTodo(i.text))}"><button class="tchk" data-todo="${i.id}" aria-label="Done">✓</button><div class="grow"><div class="tt">${esc(i.text)}${!isShopKind(l)&&qtyOf(i)?` <span class="qty" data-tqty="${i.id}" role="button">×${esc(qtyOf(i))}</span>`:''}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}${i.once&&!showList?` <span class="pill" style="padding:1px 7px;font-size:11px">this month</span>`:''}</div>${(showList&&l)||i.due||(k==='bucket'&&i.done&&i.doneAt)?`<div class="meta">${showList&&l?esc(l.icon+' '+l.name)+' ':''}${dueLabel(i.done?'':i.due)}${k==='bucket'&&i.done&&i.doneAt?'✨ achieved '+parse(i.doneAt).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):''}</div>`:''}</div>
+  return `<div class="todo ${i.done?'done':''}" data-tx="${esc(normTodo(i.text))}"><button class="tchk" data-todo="${i.id}" aria-label="Done">✓</button><div class="grow"><div class="tt">${esc(i.text)}${!isShopKind(l)&&qtyOf(i)?` <span class="qty" data-tqty="${i.id}" role="button">×${esc(qtyOf(i))}</span>`:''}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}${i.once&&!showList?` <span class="pill" style="padding:1px 7px;font-size:11px">this month</span>`:''}${i.every==='week'&&k==='monthly'?` <span class="pill" style="padding:1px 7px;font-size:11px">🔁 weekly · ${timesBought(i)}/${perMonth(i)}</span>`:''}</div>${(showList&&l)||i.due||(k==='bucket'&&i.done&&i.doneAt)?`<div class="meta">${showList&&l?esc(l.icon+' '+l.name)+' ':''}${dueLabel(i.done?'':i.due)}${k==='bucket'&&i.done&&i.doneAt?'✨ achieved '+parse(i.doneAt).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):''}</div>`:''}</div>
     ${isShopKind(l)&&!i.done?qtyStep(i):''}${i.once&&!i.done&&!showList?`<button class="tb2" data-tbase=""${i.id}" aria-label="Keep every month" title="Keep every month">📌</button>`:''}${i.done?'':`<button class="tb2 ${i.star?'on':''}" data-tstar="${i.id}" aria-label="Important">★</button>${dated||i.due?`<button class="tb2" data-tdue="${i.id}" aria-label="Due date">📅</button>`:''}`}<button class="tb2" data-tdel="${i.id}" aria-label="Delete">×</button></div>`}
 function todoTodayCard(){
   monthlyReset();const due=dueToday(),rest=openTodos().filter(i=>!due.includes(i)&&!['monthly','bucket'].includes(lkind(tlist(i.list)))),items=due.concat(rest),open=items.length;
@@ -2317,12 +2348,12 @@ function renderTodos(){
   h+=`<form id="fTodo" class="card row"><input name="t" placeholder="${ph}" autocomplete="off" enterkeyhint="done">${L?'':`<select name="l" style="flex:0 0 34%">${S.todos.lists.map(l=>`<option value="${l.id}">${esc(l.icon)} ${esc(l.name)}</option>`).join('')}</select>`}<button class="btn" style="flex:0 0 auto">Add</button></form><p id="todoHint" class="meta hidden" style="margin:-6px 4px 10px"></p>`;
   const master=K==='monthly'&&TLMASTER===L.id;
   if(master){const base=S.todos.items.filter(i=>i.list===L.id&&i.base);
-    h+=`<div class="card"><div class="sec-h" style="margin:0"><span>📋 Your monthly list (${base.length})</span><button class="pill" data-act="tlMaster">✓ Done</button></div><p class="meta">These come back every month on day ${mResetDay(L)}. Things you add here stay on the list; × removes them for good. Quantities here are your usual amounts; change one on the normal list to change it for this month only.</p>${base.map(i=>`<div class="todo" data-tx="${esc(normTodo(i.text))}"><div class="grow"><div class="tt">${esc(i.text)}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}</div></div>${qtyStep(i,true)}<button class="tb2" data-tdel="${i.id}" aria-label="Remove">×</button></div>`).join('')||'<div class="empty">Add the things you buy every month.</div>'}</div>`;
+    h+=`<div class="card"><div class="sec-h" style="margin:0"><span>📋 Your monthly list (${base.length})</span><button class="pill" data-act="tlMaster">✓ Done</button></div><p class="meta">These come back every month on day ${mResetDay(L)}. Things you add here stay on the list; × removes them for good. Quantities here are your usual amounts; change one on the normal list to change it for this month only. Tap 🗓️ Monthly to switch an item to 🔁 Weekly (bought every week, e.g. bread).</p>${base.map(i=>`<div class="todo" data-tx="${esc(normTodo(i.text))}"><div class="grow"><div class="tt">${esc(i.text)}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}</div></div><button type="button" class="pill" style="flex:0 0 auto;margin-right:4px" data-tevery="${i.id}" title="How often you buy it">${i.every==='week'?'🔁 Weekly':'🗓️ Monthly'}</button>${qtyStep(i,true)}<button class="tb2" data-tdel="${i.id}" aria-label="Remove">×</button></div>`).join('')||'<div class="empty">Add the things you buy every month.</div>'}</div>`;
     $('#todosBody').innerHTML=h;return}
   const items=L?S.todos.items.filter(i=>i.list===L.id&&!mHidden(i)):S.todos.items.filter(i=>tlist(i.list)&&(i.done?i.doneAt===k&&(i.star||i.due):(i.star||(i.due&&i.due<=k))));
   const open=items.filter(i=>!i.done).sort((a,b)=>(b.star-a.star)||((a.due||'9')>(b.due||'9')?1:-1)),done=items.filter(i=>i.done);
-  const shop=isShopKind(L),cost=a=>a.reduce((s,i)=>s+(+i.price||0)*qtyN(i),0);
-  if(K==='monthly'&&items.length){const ps=parse(mPeriod(L)),fd=x=>x.toLocaleDateString(undefined,{day:'numeric',month:'short'}),mon=mResetDay(L)===1?ps.toLocaleDateString(undefined,{month:'long'}):fd(ps)+' – '+fd(addDays(mNext(L),-1)),all=cost(items),got=cost(done);
+  const shop=isShopKind(L),cost=a=>a.reduce((s,i)=>s+(+i.price||0)*qtyN(i),0),mcost=a=>a.reduce((s,i)=>s+(+i.price||0)*qtyN(i)*(K==='monthly'?perMonth(i):1),0),mgot=a=>a.reduce((s,i)=>s+(+i.price||0)*qtyN(i)*(i.every==='week'?timesBought(i):i.done?1:0),0);
+  if(K==='monthly'&&items.length){const ps=parse(mPeriod(L)),fd=x=>x.toLocaleDateString(undefined,{day:'numeric',month:'short'}),mon=mResetDay(L)===1?ps.toLocaleDateString(undefined,{month:'long'}):fd(ps)+' – '+fd(addDays(mNext(L),-1)),all=mcost(items),got=mgot(items);
     const nx=mNext(L).toLocaleDateString(undefined,{day:'numeric',month:'short'});
     h+=`<div class="card"><div class="sec-h" style="margin:0"><span>🗓️ ${esc(mon)}: ${done.length} of ${items.length} got</span>${all?`<b>${fmtMoney(all)}</b>`:''}</div><div class="bar mt"><i style="width:${Math.round(done.length/items.length*100)}%"></i></div><div class="meta mt">${all?`${fmtMoney(got)} bought · ${fmtMoney(all-got)} to go. `:''}Starts again from your monthly list on ${esc(nx)}. Adding or × here changes this month only.</div></div>`}
   if(K==='bucket'&&items.length)h+=`<div class="card"><div class="sec-h" style="margin:0"><span>🌟 ${done.length} of ${items.length} achieved</span></div><div class="bar mt"><i style="width:${Math.round(done.length/items.length*100)}%"></i></div></div>`;
@@ -2554,7 +2585,7 @@ function periodStats(days){
     if(st.total&&st.done===st.total)P.perfect++;if(st.total&&st.done/st.total>=.5)P.good++;
     if(st.total&&(!P.best||st.pct>P.best.pct))P.best={d,pct:st.pct};
     S.routines.forEach(r=>{if(!isDue(r,d))return;const dn=isDone(r.id,d),o=P.per[r.id]=P.per[r.id]||{r,due:0,dn:0},c=P.cat[r.cat]=P.cat[r.cat]||{due:0,dn:0};o.due++;c.due++;if(dn){o.dn++;c.dn++}});
-    if(prayersDue(d)){const n=prayedCount(d),c=P.cat.prayer=P.cat.prayer||{due:0,dn:0};P.prDue+=5;P.pr+=n;if(n===5)P.pr5++;c.due+=5;c.dn+=n}
+    if(prayersDue(d)){const pd=prayersOn(d),n=pd.filter(p=>isDone('prayer:'+p,d)).length,c=P.cat.prayer=P.cat.prayer||{due:0,dn:0};P.prDue+=pd.length;P.pr+=n;if(n===pd.length)P.pr5++;c.due+=pd.length;c.dn+=n}
     dosesOn(d).forEach(x=>{const c=P.cat.meds=P.cat.meds||{due:0,dn:0};c.due++;if(isDone(x.id,d))c.dn++});
   });
   const ks=new Set(days.map(key)),L=S.logs.filter(l=>ks.has(l.date)),sum=(t,f)=>L.filter(l=>l.type===t).reduce((a,l)=>a+(f?(+l[f]||0):1),0);
@@ -2619,8 +2650,8 @@ const fmtN=n=>(+n).toLocaleString(undefined,{maximumFractionDigits:1});
 // Daily page goal comes from your reading routine's name ("Read 1 page", "Read 10 pages"); 20 if it doesn't say
 const pageGoal=()=>{for(const r of S.routines)if(r.cat==='reading'){const m=String(r.name).match(/(\d+)\s*(?:pages?|صفح)/i);if(m&&+m[1]>0)return +m[1]}return 20};
 const DAILY=[
-  {id:'pray5',icon:'🕌',t:'Pray all 5 prayers',xp:50,ok:d=>prayersDue(d||new Date()),p:d=>[prayedCount(d),5]},
-  {id:'fajr',icon:'🌅',t:'Start strong: pray Fajr',xp:20,ok:d=>prayersDue(d||new Date()),p:d=>[+isDone('prayer:Fajr',d),1]},
+  {id:'pray5',icon:'🕌',get t(){const n=prayersOn(new Date()).length;return n===5?'Pray all 5 prayers':`Pray today’s ${n} prayer${n===1?'':'s'}`},xp:50,ok:d=>prayersDue(d||new Date()),p:d=>{const pd=prayersOn(d);return [pd.filter(p=>isDone('prayer:'+p,d)).length,pd.length]}},
+  {id:'fajr',icon:'🌅',t:'Start strong: pray Fajr',xp:20,ok:d=>prayersOn(d||new Date()).includes('Fajr'),p:d=>[+isDone('prayer:Fajr',d),1]},
   {id:'skin',icon:'🧴',t:'Glow up: finish all skin care',xp:30,ok:d=>catDue(d,'skincare').length>0,p:d=>[catDone(d,'skincare'),catDue(d,'skincare').length]},
   {id:'move',icon:'💪',t:'Move your body: log a run or workout',xp:40,ok:d=>{d=d||new Date();return S.routines.some(r=>['exercise','running'].includes(r.cat)&&isDue(r,d))||logsOn(key(d),'run').length+logsOn(key(d),'workout').length>0},   // only on days with training, a run or a workout planned (rest days don't count)
   p:d=>[Math.min(1,logsOn(key(d),'run').length+logsOn(key(d),'workout').length),1]},
