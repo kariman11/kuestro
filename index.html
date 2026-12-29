@@ -81,6 +81,8 @@ label.f{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
 .chips input:checked+span{background:var(--acc);color:#fff;border-color:var(--acc)}
 dialog{border:0;border-radius:18px;padding:18px;width:min(520px,94vw);background:var(--card);color:var(--ink)}
 dialog::backdrop{background:#0007}
+#pForm .row>div{flex:1 1 0;min-width:0}#pForm input[type=date]{width:100%;min-width:0;padding-left:8px;padding-right:8px;font-size:16px}
+.plist{max-height:34vh;overflow:auto}.plist .li{cursor:pointer}.plist input{width:20px;height:20px;flex:none}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .tile{display:flex;flex-direction:column;align-items:center;gap:4px;padding:14px 4px;border-radius:14px;background:var(--bg);border:1px solid var(--line);color:inherit;text-decoration:none;font-size:13px;text-align:center;position:relative;word-break:break-word}
 .tile b{font-size:28px;font-weight:400}
@@ -475,7 +477,7 @@ label.mini input,label.mini select{padding:8px 6px}
 
   <!-- ROUTINES -->
   <section id="v-routines" class="hidden">
-    <div class="top"><h1>Routines</h1><button class="btn" data-act="newRoutine">+ Add</button></div>
+    <div class="top"><h1>Routines</h1><span style="display:flex;gap:6px"><button class="btn ghost" data-act="pauseMany">⏸ Pause</button><button class="btn" data-act="newRoutine">+ Add</button></span></div>
     <div id="routineList"></div>
   </section>
 
@@ -585,6 +587,8 @@ label.mini input,label.mini select{padding:8px 6px}
     <div id="fMonthly"><label class="f">Day of the month</label><input type="number" name="dom" min="1" max="31" value="1"></div>
     <label class="f">Note (optional)</label>
     <input name="note" placeholder="e.g. cleanser → serum → SPF">
+    <button type="button" class="btn ghost full mt" id="rPause">⏸ Pause for some days</button>
+    <div class="meta" id="rPauseTxt" style="text-align:center;margin-top:4px"></div>
     <div class="row" style="margin-top:16px">
       <button type="button" class="btn danger" id="rDel">Delete</button>
       <button type="button" class="btn ghost" data-act="closeDlg">Cancel</button>
@@ -595,6 +599,7 @@ label.mini input,label.mini select{padding:8px 6px}
 
 <div id="qc" class="qc hidden" role="dialog" aria-live="polite"></div>
 <dialog id="mDlg"><form id="mForm" method="dialog"></form></dialog>
+<dialog id="pDlg"><form id="pForm" method="dialog"></form></dialog>
 <div id="restBar" class="restbar hidden"></div>
 <div class="toast" id="toast" role="status"></div>
 <script src="foods.js"></script>

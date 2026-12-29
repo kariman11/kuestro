@@ -85,7 +85,7 @@ async function setPasscode(p){SALT=b64(crypto.getRandomValues(new Uint8Array(16)
 function clearDOM(){
   ['todayList','heroSlot','questsBody','learnBody','heroBody','trainBody','medsBody','todosBody','moneyBody','progressBody','week','routineList','recent','stats','connectBody','secBox','aiAnswer','logForm'].forEach(id=>{const e=document.getElementById(id);if(e)e.innerHTML=''});
   $$('form').forEach(f=>f.reset());$('#aiPlan').value='';
-  if($('#rDlg').open)$('#rDlg').close();QCQ.length=0;nextQC();RV=null;HD=null;heroPeekL=null;TEDIT=false;IMPORT=null;MADD=false;stopRest();if($('#mDlg').open)$('#mDlg').close();
+  if($('#rDlg').open)$('#rDlg').close();QCQ.length=0;nextQC();RV=null;HD=null;heroPeekL=null;TEDIT=false;IMPORT=null;MADD=false;stopRest();if($('#mDlg').open)$('#mDlg').close();if($('#pDlg').open)$('#pDlg').close();$('#pForm').innerHTML='';
 }
 async function lock(){
   if(!KEY)return;await chain;KEY=null;S=null;clearDOM();showLock();
@@ -97,10 +97,26 @@ function showLock(){
 }
 
 /* ---------- scheduling ---------- */
+// Pauses: r.pauses=[{from,to}], both days included; to:'' means "until I resume". Past pauses are kept so old streaks stay right.
+const pauseOn=(r,k)=>(r.pauses||[]).find(p=>p.from<=k&&(!p.to||p.to>=k));
+const pauseNext=r=>(r.pauses||[]).filter(p=>!p.to||p.to>=key(new Date())).sort((a,b)=>a.from.localeCompare(b.from))[0];   // running now, else the next planned one
+const trainPaused=d=>S.routines.some(r=>r.link==='train'&&pauseOn(r,key(d)));
+const dayTxt=k=>parse(k).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'});
+const pauseText=p=>p.from>key(new Date())?`Pause planned: ${dayTxt(p.from)}${p.to?' – '+dayTxt(p.to):' until you resume'}`:p.to?`Paused until ${dayTxt(p.to)}`:'Paused until you resume';
+function pauseRoutine(r,from,to){   // the new pause replaces whatever it overlaps
+  r.pauses=(r.pauses||[]).filter(p=>!(p.from>=from&&(!to||p.from<=to)));
+  r.pauses.forEach(p=>{if(p.from<from&&(!p.to||p.to>=from))p.to=key(addDays(parse(from),-1))});
+  r.pauses.push({from,to});
+}
+function resumeRoutine(r,from){
+  const t=key(new Date()),p=(r.pauses||[]).find(p=>p.from===from);if(!p)return;
+  if(p.from>=t)r.pauses=r.pauses.filter(x=>x!==p);else p.to=key(addDays(new Date(),-1));
+}
 function isDue(r,d){
   if(r.start&&key(d)<r.start)return false;
   if(r.link==='train'&&S.train&&isRestSwap(d))return false;   // day swapped to a rest day
   if(r.skip&&r.skip[key(d)])return false;   // run, swim, etc. turned into a rest day for this date
+  if(pauseOn(r,key(d))&&!isDone(r.id,d))return false;   // paused (travel, sick…); a day you did anyway still counts
   if(r.link==='train'&&S.train&&S.train.mode==='cycle')return isTrainDay(d);
   switch(r.freq){
     case 'daily':return true;
@@ -235,9 +251,13 @@ function renderToday(){
     h+=(groups.prayer||[]).map(rItem).join('')+`</div>`;
   }
   Object.keys(CATS).filter(c=>c!=='prayer'&&c!=='meals'&&groups[c]).forEach(c=>{h+=catCard(c)});
-  const rested=S.routines.filter(r=>r.skip&&r.skip[k]);
+  const rested=S.routines.filter(r=>r.skip&&r.skip[k]&&!pauseOn(r,k));
   if(rested.length)h+=`<div class="card"><div class="sec-h"><span>😴 Rest day</span></div>${rested.map(r=>`<div class="li"><div class="grow"><b>${esc(r.name)}</b><div class="meta">Skipped${isToday?' today':''}. Your streak is safe.</div></div><button class="pill" style="flex:0 0 auto" data-rskip="${esc(r.id)}">↩ Undo</button></div>`).join('')}</div>`;
+  const paused=S.routines.filter(r=>pauseOn(r,k)&&!isDone(r.id,d));
+  if(paused.length)h+=`<div class="card"><div class="sec-h"><span>⏸️ Paused</span></div>${paused.map(r=>{const p=pauseOn(r,k);
+    return `<div class="li"><div class="grow"><b>${esc(r.name)}</b><div class="meta">${pauseText(p)}. Your streak is safe.</div></div>${k>=todayK()?`<button class="pill" style="flex:0 0 auto" data-resume="${esc(r.id)}" data-pfrom="${esc(p.from)}">▶ Resume</button>`:''}</div>`}).join('')}</div>`;
   if(!due.length&&!S.settings.prayers)h+=`<div class="empty">Nothing scheduled for this day.<br><br><button class="btn" data-act="newRoutine">+ Add a routine</button></div>`;
+  if(S.routines.length)h+=`<button class="linkbtn" style="display:block;margin:14px auto 0" data-act="pauseMany">⏸ Pause routines for a few days</button>`;
   $('#todayList').innerHTML=h;
   if(S.settings.prayers)fillPrayers(d,isToday);
 }
@@ -256,8 +276,8 @@ function renderRoutines(){
   if(!S.routines.length){$('#routineList').innerHTML='<div class="empty">No routines yet. Tap “+ Add”.</div>';return}
   let h='';
   Object.keys(CATS).forEach(c=>{const list=S.routines.filter(r=>r.cat===c).sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));if(!list.length)return;
-    h+=`<div class="card"><div class="sec-h"><span>${CATS[c][0]} ${CATS[c][1]}</span></div>`+list.map(r=>{const s=streak(r);
-      return `<div class="li" data-edit="${r.id}" style="cursor:pointer"><div class="grow"><div>${esc(r.name)}</div><div class="meta">${freqText(r)}${r.time?' · '+fmtTime(r.time):''}${s?` · 🔥 ${s}`:''}</div></div><span class="meta">›</span></div>`}).join('')+`</div>`});
+    h+=`<div class="card"><div class="sec-h"><span>${CATS[c][0]} ${CATS[c][1]}</span></div>`+list.map(r=>{const s=streak(r),p=pauseNext(r);
+      return `<div class="li" data-edit="${r.id}" style="cursor:pointer"><div class="grow"><div>${esc(r.name)}</div><div class="meta">${freqText(r)}${r.time?' · '+fmtTime(r.time):''}${s?` · 🔥 ${s}`:''}</div>${p?`<div class="meta">⏸ ${pauseText(p)}</div>`:''}</div>${p?`<button class="pill" style="flex:0 0 auto" data-resume="${esc(r.id)}" data-pfrom="${esc(p.from)}">${p.from>todayK()?'Cancel pause':'▶ Resume'}</button>`:''}<span class="meta">›</span></div>`}).join('')+`</div>`});
   $('#routineList').innerHTML=h;
 }
 
@@ -810,7 +830,31 @@ function openRoutine(r){
   $('#rDlgTitle').textContent=r?'Edit routine':'New routine';
   f.name.value=x.name;f.cat.value=x.cat;f.freq.value=x.freq;f.time.value=x.time||'';f.note.value=x.note||'';f.dom.value=x.dom;f.every.value=x.every;f.start.value=x.start||key(new Date());
   $$('#dayChips input').forEach(c=>c.checked=(x.days||[]).includes(+c.value));
-  $('#rDel').classList.toggle('hidden',!r);syncFreq();$('#rDlg').showModal();
+  $('#rDel').classList.toggle('hidden',!r);syncPauseBtn();syncFreq();$('#rDlg').showModal();
+}
+function syncPauseBtn(){
+  const b=$('#rPause'),p=editing&&pauseNext(editing);b.classList.toggle('hidden',!editing);if(!editing)return;
+  b.textContent=!p?'⏸ Pause for some days':p.from>todayK()?'Cancel the planned pause':'▶ Resume now';
+  $('#rPauseTxt').textContent=p?pauseText(p):'';
+}
+$('#rPause').onclick=()=>{if(!editing)return;const p=pauseNext(editing);
+  if(!p)return openPause([editing.id]);
+  resumeRoutine(editing,p.from);save();syncPauseBtn();render();toast(`${editing.name} is back on`)};
+
+/* ---------- Pause dialog ---------- */
+const PAUSE_LEN=[[3,'3 days'],[7,'1 week'],[14,'2 weeks'],[0,'Until I resume']];
+function openPause(ids){   // ids: pause just these; none: pick from the list
+  const list=ids?S.routines.filter(r=>ids.includes(r.id)):[...S.routines].sort((a,b)=>Object.keys(CATS).indexOf(a.cat)-Object.keys(CATS).indexOf(b.cat)),t=todayK();
+  $('#pForm').innerHTML=`<h2>${ids?`Pause “${esc(list[0].name)}”`:'Pause routines'}</h2>
+    <p class="meta">Traveling, sick or on a break? Paused routines leave your day, and your streaks stay safe.</p>
+    ${ids?`<input type="hidden" name="pid" value="${esc(ids[0])}">`:`<label class="f">Which ones?</label><div class="plist">${list.map(r=>{const p=pauseNext(r);return `<label class="li"><input type="checkbox" name="pid" value="${esc(r.id)}"><span class="grow">${CATS[r.cat][0]} ${esc(r.name)}${p?`<span class="meta" style="display:block">${pauseText(p)}</span>`:''}</span></label>`}).join('')}</div>`}
+    <label class="f">For how long?</label><div class="chips">${PAUSE_LEN.map(([n,l])=>`<button type="button" class="pill" data-plen="${n}">${l}</button>`).join('')}</div>
+    <div class="row"><div><label class="f">First day off</label><input type="date" name="from" value="${t}" required></div>
+    <div><label class="f">Last day off</label><input type="date" name="to" value="${key(addDays(new Date(),6))}"></div></div>
+    <p class="meta">Leave the last day empty to pause until you resume.</p>
+    <p class="meta" id="pMsg" role="alert" style="color:var(--warn)"></p>
+    <div class="row" style="margin-top:16px"><button type="button" class="btn ghost" data-act="closePause">Cancel</button><button class="btn">⏸ Pause</button></div>`;
+  $('#pDlg').showModal();
 }
 $('#rDel').onclick=()=>{if(editing&&confirm(`Delete “${editing.name}”?`)){S.routines=S.routines.filter(r=>r!==editing);save();$('#rDlg').close();render()}};
 
@@ -821,17 +865,20 @@ const stamp=()=>new Date().toISOString().replace(/[-:]/g,'').split('.')[0]+'Z';
 function routinesIcs(){
   const now=new Date(),BY=['SU','MO','TU','WE','TH','FR','SA'],L=icsHead('Kuestro routines'),st=stamp();
   S.routines.forEach(r=>{
-    if(r.link==='train'&&S.train.mode==='cycle'){for(let i=0;i<60;i++){const d=addDays(now,i);if(!isTrainDay(d))continue;const ds=key(d).replace(/-/g,'');
+    if(r.link==='train'&&S.train.mode==='cycle'){for(let i=0;i<60;i++){const d=addDays(now,i);if(!isTrainDay(d)||pauseOn(r,key(d)))continue;const ds=key(d).replace(/-/g,'');
       L.push('BEGIN:VEVENT',`UID:${r.id}-${ds}@dayflow`,`DTSTAMP:${st}`,`SUMMARY:${icsEsc(CATS[r.cat][0]+' '+r.name)}`,r.time?`DTSTART:${ds}T${r.time.replace(':','')}00`:`DTSTART;VALUE=DATE:${ds}`,...(r.time?['DURATION:PT20M']:[]),'END:VEVENT')}return}
     if(r.freq==='weekly'&&!r.days.length)return;
     let start=parse(r.start||key(now));if(key(start)<key(now))start=addDays(now,0);
     if(r.freq==='interval'){const n=dayDiff(parse(r.start),start),off=((n%r.every)+r.every)%r.every;if(off)start=addDays(start,r.every-off)}
     if(r.freq==='monthly'){start=new Date(start.getFullYear(),start.getMonth(),Math.min(r.dom,28));if(key(start)<key(now))start.setMonth(start.getMonth()+1)}
-    const ds=key(start).replace(/-/g,'');
-    const rule=r.freq==='daily'?'FREQ=DAILY':r.freq==='weekly'?`FREQ=WEEKLY;BYDAY=${r.days.map(i=>BY[i]).join(',')}`:r.freq==='monthly'?`FREQ=MONTHLY;BYMONTHDAY=${r.dom}`:`FREQ=DAILY;INTERVAL=${r.every}`;
+    const ds=key(start).replace(/-/g,''),open=(r.pauses||[]).find(p=>!p.to);
+    if(open&&open.from<=key(start))return;   // paused with no end date: nothing to put in the calendar
+    let rule=r.freq==='daily'?'FREQ=DAILY':r.freq==='weekly'?`FREQ=WEEKLY;BYDAY=${r.days.map(i=>BY[i]).join(',')}`:r.freq==='monthly'?`FREQ=MONTHLY;BYMONTHDAY=${r.dom}`:`FREQ=DAILY;INTERVAL=${r.every}`;
+    if(open)rule+=`;UNTIL=${key(addDays(parse(open.from),-1)).replace(/-/g,'')}${r.time?'T235959':''}`;
     L.push('BEGIN:VEVENT',`UID:${r.id}@dayflow`,`DTSTAMP:${st}`,`SUMMARY:${icsEsc(CATS[r.cat][0]+' '+r.name)}`);
     if(r.note)L.push(`DESCRIPTION:${icsEsc(r.note)}`);
     const ex=r.link==='train'?Object.keys(restSwaps()).filter(k=>k>=key(now)).map(k=>k.replace(/-/g,'')):[];   // swapped rest days
+    (r.pauses||[]).forEach(p=>{if(!p.to)return;let d=parse(p.from<key(start)?key(start):p.from);for(let i=0;i<400&&key(d)<=p.to;i++,d=addDays(d,1))ex.push(key(d).replace(/-/g,''))});   // paused days
     if(r.time)L.push(`DTSTART:${ds}T${r.time.replace(':','')}00`,'DURATION:PT20M',`RRULE:${rule}`,...ex.map(x=>`EXDATE:${x}T${r.time.replace(':','')}00`),'BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${icsEsc(r.name)}`,'TRIGGER:-PT10M','END:VALARM');
     else L.push(`DTSTART;VALUE=DATE:${ds}`,`RRULE:${rule}`,...ex.map(x=>`EXDATE;VALUE=DATE:${x}`));
     L.push('END:VEVENT');
@@ -909,6 +956,14 @@ const SUBMIT={
     if(data.freq==='weekly'&&!data.days.length)return toast('Pick at least one day');
     if(editing)Object.assign(editing,data);else S.routines.push({id:uid(),...data});
     save();$('#rDlg').close();render();toast('Saved');
+  },
+  pForm(f){
+    const ids=[...f.querySelectorAll('[name=pid]')].filter(i=>i.type==='hidden'||i.checked).map(i=>i.value),from=f.from.value||todayK(),to=f.to.value;
+    if(!ids.length)return void($('#pMsg').textContent='Pick at least one routine');
+    if(to&&to<from)return void($('#pMsg').textContent='The last day is before the first day');
+    const rs=S.routines.filter(r=>ids.includes(r.id));rs.forEach(r=>pauseRoutine(r,from,to));
+    save();$('#pDlg').close();if($('#rDlg').open)syncPauseBtn();render();
+    toast(`⏸ ${rs.length===1?rs[0].name:rs.length+' routines'} paused${to?` until ${dayTxt(to)}`:''}`);
   },
   logForm(f){
     if(logType==='meal')return saveMeal(f);
@@ -1019,6 +1074,8 @@ document.addEventListener('click',async e=>{
     if(r.skip[k]){delete r.skip[k];toast('Back on for '+(k===todayK()?'today':'that day'))}
     else{r.skip[k]=1;const old=key(addDays(new Date(),-60));Object.keys(r.skip).forEach(x=>{if(x<old)delete r.skip[x]});toast(`😴 Rest day: ${r.name} skipped. Your streak is safe`)}
     save();return render()}
+  if(el=c('[data-resume]')){const r=S.routines.find(x=>x.id===el.dataset.resume);if(!r)return;resumeRoutine(r,el.dataset.pfrom);save();render();return toast(`${r.name} is back on`)}
+  if(el=c('[data-plen]')){const f=$('#pForm'),n=+el.dataset.plen;if(!f.from.value)f.from.value=todayK();f.to.value=n?key(addDays(parse(f.from.value),n-1)):'';return}
   if(el=c('[data-toggle]')){if(c('a'))return;const id=el.dataset.toggle,was=isDone(id,viewDate),xp=tickXP(id,viewDate);
     toggle(id,viewDate);floatXP(e.clientX,e.clientY,(was?'−':'+')+xp+' XP');if(!was)burst(e.clientX,e.clientY,id.startsWith('med:')?'meds':id.startsWith('prayer:')?'prayer':CAT2TH[idCat(id)]);
     if(id.startsWith('med:')){const m=S.meds.find(m=>m.id===id.slice(4).split('@')[0]);if(m&&medTracked(m)){m.stock=Math.max(0,Math.round((+m.stock+(was?1:-1)*(+m.perDose||1))*100)/100);save();if(!was&&+m.stock<=(+m.refillAt||0))setTimeout(()=>toast(`⚠️ ${m.name}: ${m.stock} left. Time to refill`),700)}}if(navigator.vibrate)navigator.vibrate(was?5:[10,30,10]);checkProgress();return renderToday()}
@@ -1031,6 +1088,8 @@ document.addEventListener('click',async e=>{
     case 'next':viewDate=addDays(viewDate,1);return renderToday();
     case 'today':viewDate=new Date();return renderToday();
     case 'newRoutine':return openRoutine();
+    case 'pauseMany':return openPause();
+    case 'closePause':return $('#pDlg').close();
     case 'closeDlg':return $('#rDlg').close();
     case 'editLinks':editLinks=!editLinks;return renderConnect();
     case 'ics':return routinesIcs();
@@ -1247,7 +1306,7 @@ const LANGS=[['Spanish','es-ES'],['French','fr-FR'],['German','de-DE'],['Italian
 const LEVELS=['A1 beginner','A2 elementary','B1 intermediate','B2 upper-intermediate','C1 advanced'];
 const ACTS=['Duolingo','Listening','Speaking','Reading','Writing','Tutor / class'];
 const todayK=()=>key(new Date());
-const langOn=()=>S.routines.some(r=>r.cat==='language');
+const langOn=()=>S.routines.some(r=>r.cat==='language'&&!pauseOn(r,todayK()));
 let RV=null; // active review session
 function dueCards(){
   const k=todayK(),deck=S.lang.deck;
@@ -2569,7 +2628,7 @@ const DAILY=[
   {id:'meals',icon:'🥗',t:'Log 3 meals',xp:30,ok:()=>true,p:d=>[Math.min(3,logsOn(key(d),'meal').length),3]},
   {id:'steps',icon:'👣',t:'Walk 8,000 steps',xp:40,ok:()=>Object.keys(S.health).length>0,p:d=>[Math.min(8000,(S.health[key(d)]||{}).steps||0),8000]},
   {id:'five',icon:'⚡',t:'Knock out 5 routines',xp:25,ok:d=>S.routines.filter(r=>isDue(r,d)).length>=5,p:d=>[Math.min(5,S.routines.filter(r=>isDue(r,d)&&isDone(r.id,d)).length),5]},
-  {id:'duo',lang:1,icon:'🦉',t:'Do your Duolingo lesson',xp:30,ok:langOn,p:d=>[Math.min(1,S.logs.filter(l=>l.type==='lang'&&l.date===key(d)&&/duolingo/i.test(l.act)).length+S.routines.filter(r=>r.cat==='language'&&/duolingo/i.test(r.name)&&isDone(r.id,d)).length),1]},
+  {id:'duo',lang:1,icon:'🦉',t:'Do your Duolingo lesson',xp:30,ok:()=>langOn()&&!S.routines.some(r=>r.cat==='language'&&/duolingo/i.test(r.name)&&pauseOn(r,todayK())),p:d=>[Math.min(1,S.logs.filter(l=>l.type==='lang'&&l.date===key(d)&&/duolingo/i.test(l.act)).length+S.routines.filter(r=>r.cat==='language'&&/duolingo/i.test(r.name)&&isDone(r.id,d)).length),1]},
   {id:'srs',lang:1,icon:'🧠',t:'Clear all your due flashcards',xp:30,ok:()=>S.lang.deck.length>0&&(dueCards().length>0||(S.lang.reviews[todayK()]||0)>0),p:d=>{const r=S.lang.reviews[key(d)]||0;return [r,r+dueCards().length]}},
   {id:'words5',lang:1,icon:'✍️',t:'Add 5 new words to your deck',xp:25,ok:langOn,p:d=>[Math.min(5,S.lang.deck.filter(c=>c.added===key(d)).length),5]},
   {id:'langmin',lang:1,icon:'🗣️',t:'Hit your daily language goal',xp:30,ok:langOn,p:d=>[Math.min(S.lang.goal,langMinOn(key(d))),S.lang.goal]},
@@ -2587,7 +2646,7 @@ const WEEKLY=[
   {id:'lang90',lang:1,icon:'🌍',t:'Practice your language 90 min',xp:150,ok:langOn,p:ds=>[Math.min(90,ds.reduce((a,d)=>a+langMinOn(key(d)),0)),90]},
   {id:'words25',lang:1,icon:'📇',t:'Add 25 new words',xp:120,ok:langOn,p:ds=>{const ks=new Set(ds.map(key));return [Math.min(25,S.lang.deck.filter(c=>ks.has(c.added)).length),25]}},
   {id:'rev100',lang:1,icon:'🧠',t:'Review 100 flashcards',xp:120,ok:()=>S.lang.deck.length>0,p:ds=>[Math.min(100,ds.reduce((a,d)=>a+(S.lang.reviews[key(d)]||0),0)),100]},
-  {id:'train5',icon:'🏋️',t:'Finish every training day this week',xp:200,ok:()=>T_().plan.length>0&&(T_().mode==='cycle'||T_().days.length>0),p:ds=>{const wk=new Set(ds.map(key)),n=new Set(T_().sessions.filter(x=>wk.has(x.date)).map(x=>x.date)).size,tgt=Math.max(1,ds.filter(d=>isTrainDay(d)).length);return [Math.min(n,tgt),tgt]}},
+  {id:'train5',icon:'🏋️',t:'Finish every training day this week',xp:200,ok:()=>T_().plan.length>0&&(T_().mode==='cycle'||T_().days.length>0)&&range(...weekRange()).some(d=>isTrainDay(d)&&!trainPaused(d)),p:ds=>{const wk=new Set(ds.map(key)),n=new Set(T_().sessions.filter(x=>wk.has(x.date)).map(x=>x.date)).size,tgt=Math.max(1,ds.filter(d=>isTrainDay(d)&&!trainPaused(d)).length);return [Math.min(n,tgt),tgt]}},
   {id:'meds7',icon:'💊',t:'Every dose, every day this week',xp:150,ok:()=>(S.meds||[]).some(m=>m.active!==false),p:ds=>{const days=ds.filter(d=>dosesOn(d).length);return [days.filter(d=>dosesOn(d).every(x=>isDone(x.id,d))).length,days.length]}},
   {id:'todo15',icon:'✅',t:'Complete 15 to-dos',xp:120,ok:()=>S.todos.items.length>0,p:ds=>{const ks=new Set(ds.map(key));return [Math.min(15,S.todos.items.filter(i=>i.done&&ks.has(i.doneAt)).length),15]}},
   {id:'meal14',icon:'🍽️',t:'Log 14 meals',xp:100,ok:()=>true,p:ds=>[Math.min(14,sumLogs(ds,'meal')),14]},
@@ -2603,7 +2662,7 @@ function activeQuests(){
   const dClaimed=out.filter(q=>q.claimed).length;
   mk('d',`${k}:chest`,{icon:'🎁',t:'Daily chest: claim all 3 quests',xp:50},[dClaimed,3],{chest:1});
   {const ds=dosesOn(now);if(ds.length)mk('d',`${k}:meds`,{icon:'💊',t:'Take all your medications',xp:30},[ds.filter(x=>isDone(x.id,now)).length,ds.length])}
-  if(isTrainDay(now)&&T_().plan.length)mk('d',`${k}:train`,{icon:'🏋️',t:`Train today: ${(sessionsOn(k)[0]||nextW()).name}`,xp:40},[Math.min(1,sessionsOn(k).length),1]);
+  if(isTrainDay(now)&&!trainPaused(now)&&T_().plan.length)mk('d',`${k}:train`,{icon:'🏋️',t:`Train today: ${(sessionsOn(k)[0]||nextW()).name}`,xp:40},[Math.min(1,sessionsOn(k).length),1]);
   {const k2=todayK(),dn=S.todos.items.filter(i=>i.done&&i.doneAt===k2&&i.due&&i.due<=k2).length,op=openTodos().filter(i=>i.due&&i.due<=k2).length;if(dn+op)mk('d',`${k}:todos`,{icon:'📋',t:"Finish today's to-dos",xp:30},[dn,dn+op])}
   mk('d',`${k}:perfect`,{icon:'🌟',t:'Bonus: perfect day, 100% of everything',xp:100},(()=>{const s=dayStats(now);return [s.done,s.total]})(),{bonus:1});
   const [ws,we]=weekRange(now),wk=key(ws),wdays=range(ws,now);

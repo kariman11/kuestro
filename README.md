@@ -207,6 +207,13 @@ Every card with a title has a **▾** arrow and a **📌** pin, on every screen:
 On any screen with three or more cards, tap **↕ Arrange** (top right, next to *Collapse all*). Every card folds down to its title and shows **▲ ▼** buttons, so you can move the whole list around without scrolling. Tap **✓ Done** when you're finished. Your order is saved per screen. A card that appears later (for example Medications when you add a dose) slots in next to where it normally sits. **Reset order** puts the screen back to the default.
 The **📝 Logged** card was removed from Today (your logs are still in *More → Log*).
 
+## ⏸ Pause routines (travel, sick days, a break)
+- **One routine:** *More → Routines*, tap it, then **⏸ Pause for some days**.
+- **Several at once:** tap **⏸ Pause routines for a few days** at the bottom of Today (or **⏸ Pause** on the Routines page) and tick the ones you want.
+- Pick the first and last day off, or leave the last day empty to pause until you resume. You can plan a pause ahead of a trip, or start it on a past day.
+- Paused routines leave your day and don't count against your streaks, progress or quests. They come back by themselves the day after the last day off, or tap **▶ Resume** in the **⏸️ Paused** card on Today.
+- The calendar export leaves out paused days. If you exported before pausing, export again.
+
 ## 🔁 Rotating training cycle (Train → Edit program → Training schedule)
 You don't have to train on fixed weekdays. Pick how you train:
 - **📅 Specific weekdays**: tick the days of the week (the original way).
