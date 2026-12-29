@@ -85,7 +85,7 @@ async function setPasscode(p){SALT=b64(crypto.getRandomValues(new Uint8Array(16)
 function clearDOM(){
   ['todayList','heroSlot','questsBody','learnBody','heroBody','trainBody','medsBody','todosBody','moneyBody','progressBody','week','routineList','recent','stats','connectBody','secBox','aiAnswer','logForm'].forEach(id=>{const e=document.getElementById(id);if(e)e.innerHTML=''});
   $$('form').forEach(f=>f.reset());$('#aiPlan').value='';
-  if($('#rDlg').open)$('#rDlg').close();QCQ.length=0;nextQC();RV=null;HD=null;heroPeekL=null;TEDIT=false;IMPORT=null;MADD=false;stopRest();if($('#mDlg').open)$('#mDlg').close();
+  if($('#rDlg').open)$('#rDlg').close();QCQ.length=0;nextQC();RV=null;HD=null;heroPeekL=null;TEDIT=false;IMPORT=null;MADD=false;stopRest();if($('#mDlg').open)$('#mDlg').close();if($('#pDlg').open)$('#pDlg').close();$('#pForm').innerHTML='';
 }
 async function lock(){
   if(!KEY)return;await chain;KEY=null;S=null;clearDOM();showLock();
@@ -97,10 +97,26 @@ function showLock(){
 }
 
 /* ---------- scheduling ---------- */
+// Pauses: r.pauses=[{from,to}], both days included; to:'' means "until I resume". Past pauses are kept so old streaks stay right.
+const pauseOn=(r,k)=>(r.pauses||[]).find(p=>p.from<=k&&(!p.to||p.to>=k));
+const pauseNext=r=>(r.pauses||[]).filter(p=>!p.to||p.to>=key(new Date())).sort((a,b)=>a.from.localeCompare(b.from))[0];   // running now, else the next planned one
+const trainPaused=d=>S.routines.some(r=>r.link==='train'&&pauseOn(r,key(d)));
+const dayTxt=k=>parse(k).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'});
+const pauseText=p=>p.from>key(new Date())?`Pause planned: ${dayTxt(p.from)}${p.to?' – '+dayTxt(p.to):' until you resume'}`:p.to?`Paused until ${dayTxt(p.to)}`:'Paused until you resume';
+function pauseRoutine(r,from,to){   // the new pause replaces whatever it overlaps
+  r.pauses=(r.pauses||[]).filter(p=>!(p.from>=from&&(!to||p.from<=to)));
+  r.pauses.forEach(p=>{if(p.from<from&&(!p.to||p.to>=from))p.to=key(addDays(parse(from),-1))});
+  r.pauses.push({from,to});
+}
+function resumeRoutine(r,from){
+  const t=key(new Date()),p=(r.pauses||[]).find(p=>p.from===from);if(!p)return;
+  if(p.from>=t)r.pauses=r.pauses.filter(x=>x!==p);else p.to=key(addDays(new Date(),-1));
+}
 function isDue(r,d){
   if(r.start&&key(d)<r.start)return false;
   if(r.link==='train'&&S.train&&isRestSwap(d))return false;   // day swapped to a rest day
   if(r.skip&&r.skip[key(d)])return false;   // run, swim, etc. turned into a rest day for this date
+  if(pauseOn(r,key(d))&&!isDone(r.id,d))return false;   // paused (travel, sick…); a day you did anyway still counts
   if(r.link==='train'&&S.train&&S.train.mode==='cycle')return isTrainDay(d);
   switch(r.freq){
     case 'daily':return true;
@@ -129,7 +145,7 @@ function streak(r){
 }
 function dayStats(d){
   const due=S.routines.filter(r=>isDue(r,d));let total=due.length,done=due.filter(r=>isDone(r.id,d)).length;
-  if(prayersDue(d)){total+=5;done+=PRAYERS.filter(p=>isDone('prayer:'+p,d)).length}
+  {const pd=prayersOn(d);total+=pd.length;done+=pd.filter(p=>isDone('prayer:'+p,d)).length}
   const ds=dosesOn(d);total+=ds.length;done+=ds.filter(x=>isDone(x.id,d)).length;
   return {total,done,pct:total?Math.round(done/total*100):0};
 }
@@ -229,15 +245,25 @@ function renderToday(){
   if(S.settings.prayers||groups.prayer){
     const app=linkById(S.settings.prayerApp);
     h+=`<div class="card"><div class="sec-h"><span>🕌 Prayer <span class="meta" id="hijri"></span></span><span style="display:flex;gap:6px">${CY().on?`<button class="pill" data-act="goCycle">🌸 Cycle</button>`:''}${app?`<a class="pill" ${linkAttrs(app.url)}>Open ${esc(app.name)}</a>`:''}</span></div>`;
-    if(S.settings.prayers&&isPeriodDay(d)&&CY().pausePrayers)h+=`<div class="li"><span style="font-size:22px">🌸</span><div class="grow"><b>Period day ${periodDayNo(d)}</b><div class="meta">The 5 prayers are paused today. They don’t count against your streaks or quests.</div></div></div>`;
+    if(S.settings.prayers&&CY().pausePrayers&&isPeriodDay(d)){const pd=prayersOn(d),pp=periodOf(k),st=k===pp.s,en=pp.e&&k===pp.e;
+      const opt=(arr,sel)=>arr.map(([v,t])=>`<option value="${v}" ${+sel===v?'selected':''}>${t}</option>`).join('');
+      h+=`<div class="li"><span style="font-size:22px">🌸</span><div class="grow"><b>Period day ${periodDayNo(d)}</b><div class="meta">${pd.length===5?'All 5 prayers count today.':pd.length?`Paused today except ${pd.join(', ')}.`:'The 5 prayers are paused today.'} Paused prayers don’t count against your streaks or quests.</div>
+        ${st?`<label class="meta" style="display:block;margin-top:6px">Started <select data-psplit="sp" style="width:auto;display:inline-block;padding:4px 8px">${opt([[0,'before Fajr time'],[1,'in Fajr time'],[2,'in Dhuhr time'],[3,'in Asr time'],[4,'in Maghrib time'],[5,'in Isha time']],pp.sp==null?0:pp.sp)}</select></label>`:''}
+        ${en?`<label class="meta" style="display:block;margin-top:6px">Ended, praying again from <select data-psplit="ep" style="width:auto;display:inline-block;padding:4px 8px">${opt([[0,'Fajr'],[1,'Dhuhr'],[2,'Asr'],[3,'Maghrib'],[4,'Isha'],[5,'tomorrow']],pp.ep==null?5:pp.ep)}</select></label>`:''}</div></div>`;
+      h+=pd.map(p=>itemHTML('prayer:'+p,p,`<span data-pt="${p}">…</span>`,isDone('prayer:'+p,d))).join('')}
     else if(S.settings.prayers)h+=PRAYERS.map(p=>itemHTML('prayer:'+p,p,`<span data-pt="${p}">…</span>`,isDone('prayer:'+p,d))).join('');
     if(S.settings.prayers&&CY().on&&isToday&&!isPeriodDay(d))h+=`<button class="linkbtn" style="display:block;margin:8px auto 0" data-act="cycStartToday">🌸 My period started today</button>`;
+    else if(S.settings.prayers&&CY().on&&isToday&&openPeriod()&&!(openPeriod().e))h+=`<button class="linkbtn" style="display:block;margin:8px auto 0" data-act="cycEndToday">✓ My period ended today</button>`;
     h+=(groups.prayer||[]).map(rItem).join('')+`</div>`;
   }
   Object.keys(CATS).filter(c=>c!=='prayer'&&c!=='meals'&&groups[c]).forEach(c=>{h+=catCard(c)});
-  const rested=S.routines.filter(r=>r.skip&&r.skip[k]);
+  const rested=S.routines.filter(r=>r.skip&&r.skip[k]&&!pauseOn(r,k));
   if(rested.length)h+=`<div class="card"><div class="sec-h"><span>😴 Rest day</span></div>${rested.map(r=>`<div class="li"><div class="grow"><b>${esc(r.name)}</b><div class="meta">Skipped${isToday?' today':''}. Your streak is safe.</div></div><button class="pill" style="flex:0 0 auto" data-rskip="${esc(r.id)}">↩ Undo</button></div>`).join('')}</div>`;
+  const paused=S.routines.filter(r=>pauseOn(r,k)&&!isDone(r.id,d));
+  if(paused.length)h+=`<div class="card"><div class="sec-h"><span>⏸️ Paused</span></div>${paused.map(r=>{const p=pauseOn(r,k);
+    return `<div class="li"><div class="grow"><b>${esc(r.name)}</b><div class="meta">${pauseText(p)}. Your streak is safe.</div></div>${k>=todayK()?`<button class="pill" style="flex:0 0 auto" data-resume="${esc(r.id)}" data-pfrom="${esc(p.from)}">▶ Resume</button>`:''}</div>`}).join('')}</div>`;
   if(!due.length&&!S.settings.prayers)h+=`<div class="empty">Nothing scheduled for this day.<br><br><button class="btn" data-act="newRoutine">+ Add a routine</button></div>`;
+  if(S.routines.length)h+=`<button class="linkbtn" style="display:block;margin:14px auto 0" data-act="pauseMany">⏸ Pause routines for a few days</button>`;
   $('#todayList').innerHTML=h;
   if(S.settings.prayers)fillPrayers(d,isToday);
 }
@@ -256,8 +282,8 @@ function renderRoutines(){
   if(!S.routines.length){$('#routineList').innerHTML='<div class="empty">No routines yet. Tap “+ Add”.</div>';return}
   let h='';
   Object.keys(CATS).forEach(c=>{const list=S.routines.filter(r=>r.cat===c).sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));if(!list.length)return;
-    h+=`<div class="card"><div class="sec-h"><span>${CATS[c][0]} ${CATS[c][1]}</span></div>`+list.map(r=>{const s=streak(r);
-      return `<div class="li" data-edit="${r.id}" style="cursor:pointer"><div class="grow"><div>${esc(r.name)}</div><div class="meta">${freqText(r)}${r.time?' · '+fmtTime(r.time):''}${s?` · 🔥 ${s}`:''}</div></div><span class="meta">›</span></div>`}).join('')+`</div>`});
+    h+=`<div class="card"><div class="sec-h"><span>${CATS[c][0]} ${CATS[c][1]}</span></div>`+list.map(r=>{const s=streak(r),p=pauseNext(r);
+      return `<div class="li" data-edit="${r.id}" style="cursor:pointer"><div class="grow"><div>${esc(r.name)}</div><div class="meta">${freqText(r)}${r.time?' · '+fmtTime(r.time):''}${s?` · 🔥 ${s}`:''}</div>${p?`<div class="meta">⏸ ${pauseText(p)}</div>`:''}</div>${p?`<button class="pill" style="flex:0 0 auto" data-resume="${esc(r.id)}" data-pfrom="${esc(p.from)}">${p.from>todayK()?'Cancel pause':'▶ Resume'}</button>`:''}<span class="meta">›</span></div>`}).join('')+`</div>`});
   $('#routineList').innerHTML=h;
 }
 
@@ -810,7 +836,31 @@ function openRoutine(r){
   $('#rDlgTitle').textContent=r?'Edit routine':'New routine';
   f.name.value=x.name;f.cat.value=x.cat;f.freq.value=x.freq;f.time.value=x.time||'';f.note.value=x.note||'';f.dom.value=x.dom;f.every.value=x.every;f.start.value=x.start||key(new Date());
   $$('#dayChips input').forEach(c=>c.checked=(x.days||[]).includes(+c.value));
-  $('#rDel').classList.toggle('hidden',!r);syncFreq();$('#rDlg').showModal();
+  $('#rDel').classList.toggle('hidden',!r);syncPauseBtn();syncFreq();$('#rDlg').showModal();
+}
+function syncPauseBtn(){
+  const b=$('#rPause'),p=editing&&pauseNext(editing);b.classList.toggle('hidden',!editing);if(!editing)return;
+  b.textContent=!p?'⏸ Pause for some days':p.from>todayK()?'Cancel the planned pause':'▶ Resume now';
+  $('#rPauseTxt').textContent=p?pauseText(p):'';
+}
+$('#rPause').onclick=()=>{if(!editing)return;const p=pauseNext(editing);
+  if(!p)return openPause([editing.id]);
+  resumeRoutine(editing,p.from);save();syncPauseBtn();render();toast(`${editing.name} is back on`)};
+
+/* ---------- Pause dialog ---------- */
+const PAUSE_LEN=[[3,'3 days'],[7,'1 week'],[14,'2 weeks'],[0,'Until I resume']];
+function openPause(ids){   // ids: pause just these; none: pick from the list
+  const list=ids?S.routines.filter(r=>ids.includes(r.id)):[...S.routines].sort((a,b)=>Object.keys(CATS).indexOf(a.cat)-Object.keys(CATS).indexOf(b.cat)),t=todayK();
+  $('#pForm').innerHTML=`<h2>${ids?`Pause “${esc(list[0].name)}”`:'Pause routines'}</h2>
+    <p class="meta">Traveling, sick or on a break? Paused routines leave your day, and your streaks stay safe.</p>
+    ${ids?`<input type="hidden" name="pid" value="${esc(ids[0])}">`:`<label class="f">Which ones?</label><div class="plist">${list.map(r=>{const p=pauseNext(r);return `<label class="li"><input type="checkbox" name="pid" value="${esc(r.id)}"><span class="grow">${CATS[r.cat][0]} ${esc(r.name)}${p?`<span class="meta" style="display:block">${pauseText(p)}</span>`:''}</span></label>`}).join('')}</div>`}
+    <label class="f">For how long?</label><div class="chips">${PAUSE_LEN.map(([n,l])=>`<button type="button" class="pill" data-plen="${n}">${l}</button>`).join('')}</div>
+    <div class="row"><div><label class="f">First day off</label><input type="date" name="from" value="${t}" required></div>
+    <div><label class="f">Last day off</label><input type="date" name="to" value="${key(addDays(new Date(),6))}"></div></div>
+    <p class="meta">Leave the last day empty to pause until you resume.</p>
+    <p class="meta" id="pMsg" role="alert" style="color:var(--warn)"></p>
+    <div class="row" style="margin-top:16px"><button type="button" class="btn ghost" data-act="closePause">Cancel</button><button class="btn">⏸ Pause</button></div>`;
+  $('#pDlg').showModal();
 }
 $('#rDel').onclick=()=>{if(editing&&confirm(`Delete “${editing.name}”?`)){S.routines=S.routines.filter(r=>r!==editing);save();$('#rDlg').close();render()}};
 
@@ -821,17 +871,20 @@ const stamp=()=>new Date().toISOString().replace(/[-:]/g,'').split('.')[0]+'Z';
 function routinesIcs(){
   const now=new Date(),BY=['SU','MO','TU','WE','TH','FR','SA'],L=icsHead('Kuestro routines'),st=stamp();
   S.routines.forEach(r=>{
-    if(r.link==='train'&&S.train.mode==='cycle'){for(let i=0;i<60;i++){const d=addDays(now,i);if(!isTrainDay(d))continue;const ds=key(d).replace(/-/g,'');
+    if(r.link==='train'&&S.train.mode==='cycle'){for(let i=0;i<60;i++){const d=addDays(now,i);if(!isTrainDay(d)||pauseOn(r,key(d)))continue;const ds=key(d).replace(/-/g,'');
       L.push('BEGIN:VEVENT',`UID:${r.id}-${ds}@dayflow`,`DTSTAMP:${st}`,`SUMMARY:${icsEsc(CATS[r.cat][0]+' '+r.name)}`,r.time?`DTSTART:${ds}T${r.time.replace(':','')}00`:`DTSTART;VALUE=DATE:${ds}`,...(r.time?['DURATION:PT20M']:[]),'END:VEVENT')}return}
     if(r.freq==='weekly'&&!r.days.length)return;
     let start=parse(r.start||key(now));if(key(start)<key(now))start=addDays(now,0);
     if(r.freq==='interval'){const n=dayDiff(parse(r.start),start),off=((n%r.every)+r.every)%r.every;if(off)start=addDays(start,r.every-off)}
     if(r.freq==='monthly'){start=new Date(start.getFullYear(),start.getMonth(),Math.min(r.dom,28));if(key(start)<key(now))start.setMonth(start.getMonth()+1)}
-    const ds=key(start).replace(/-/g,'');
-    const rule=r.freq==='daily'?'FREQ=DAILY':r.freq==='weekly'?`FREQ=WEEKLY;BYDAY=${r.days.map(i=>BY[i]).join(',')}`:r.freq==='monthly'?`FREQ=MONTHLY;BYMONTHDAY=${r.dom}`:`FREQ=DAILY;INTERVAL=${r.every}`;
+    const ds=key(start).replace(/-/g,''),open=(r.pauses||[]).find(p=>!p.to);
+    if(open&&open.from<=key(start))return;   // paused with no end date: nothing to put in the calendar
+    let rule=r.freq==='daily'?'FREQ=DAILY':r.freq==='weekly'?`FREQ=WEEKLY;BYDAY=${r.days.map(i=>BY[i]).join(',')}`:r.freq==='monthly'?`FREQ=MONTHLY;BYMONTHDAY=${r.dom}`:`FREQ=DAILY;INTERVAL=${r.every}`;
+    if(open)rule+=`;UNTIL=${key(addDays(parse(open.from),-1)).replace(/-/g,'')}${r.time?'T235959':''}`;
     L.push('BEGIN:VEVENT',`UID:${r.id}@dayflow`,`DTSTAMP:${st}`,`SUMMARY:${icsEsc(CATS[r.cat][0]+' '+r.name)}`);
     if(r.note)L.push(`DESCRIPTION:${icsEsc(r.note)}`);
     const ex=r.link==='train'?Object.keys(restSwaps()).filter(k=>k>=key(now)).map(k=>k.replace(/-/g,'')):[];   // swapped rest days
+    (r.pauses||[]).forEach(p=>{if(!p.to)return;let d=parse(p.from<key(start)?key(start):p.from);for(let i=0;i<400&&key(d)<=p.to;i++,d=addDays(d,1))ex.push(key(d).replace(/-/g,''))});   // paused days
     if(r.time)L.push(`DTSTART:${ds}T${r.time.replace(':','')}00`,'DURATION:PT20M',`RRULE:${rule}`,...ex.map(x=>`EXDATE:${x}T${r.time.replace(':','')}00`),'BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${icsEsc(r.name)}`,'TRIGGER:-PT10M','END:VALARM');
     else L.push(`DTSTART;VALUE=DATE:${ds}`,`RRULE:${rule}`,...ex.map(x=>`EXDATE;VALUE=DATE:${x}`));
     L.push('END:VEVENT');
@@ -910,6 +963,14 @@ const SUBMIT={
     if(editing)Object.assign(editing,data);else S.routines.push({id:uid(),...data});
     save();$('#rDlg').close();render();toast('Saved');
   },
+  pForm(f){
+    const ids=[...f.querySelectorAll('[name=pid]')].filter(i=>i.type==='hidden'||i.checked).map(i=>i.value),from=f.from.value||todayK(),to=f.to.value;
+    if(!ids.length)return void($('#pMsg').textContent='Pick at least one routine');
+    if(to&&to<from)return void($('#pMsg').textContent='The last day is before the first day');
+    const rs=S.routines.filter(r=>ids.includes(r.id));rs.forEach(r=>pauseRoutine(r,from,to));
+    save();$('#pDlg').close();if($('#rDlg').open)syncPauseBtn();render();
+    toast(`⏸ ${rs.length===1?rs[0].name:rs.length+' routines'} paused${to?` until ${dayTxt(to)}`:''}`);
+  },
   logForm(f){
     if(logType==='meal')return saveMeal(f);
     const fd=Object.fromEntries(new FormData(f)),date=fd.date||key(new Date());
@@ -976,6 +1037,8 @@ document.addEventListener('click',async e=>{
     if(it&&ml&&ml.kind==='monthly'&&it.base&&TLMASTER===ml.id&&!confirm(`Remove “${it.text}” from your monthly list for good?`))return;
     if(it){if(it.done&&it.doneAt)it.list='_deleted';else S.todos.items=S.todos.items.filter(i=>i!==it)}save();return render()}
   if(el=c('[data-tl]')){TL=el.dataset.tl;TLMASTER=null;if(TLFORM!=='new')TLFORM=null;return renderTodos()}
+  if(el=c('[data-tevery]')){const it=S.todos.items.find(i=>i.id===el.dataset.tevery);if(!it)return;if(it.every==='week'){delete it.every;delete it.wk}else{it.every='week';it.wk=key(weekRange()[0])}
+    save();toast(it.every==='week'?`🔁 ${it.text}: every week`:`🗓️ ${it.text}: once a month`);return render()}
   if(el=c('[data-tq]')){const [id,d,m]=el.dataset.tq.split('|'),it=S.todos.items.find(i=>i.id===id);if(!it)return;
     const cur=m?(it.qty||''):qtyOf(it),n=parseFloat(cur)||1,unit=String(cur).replace(/^[\d.,\s]+/,''),nx=Math.max(1,Math.round((n+ +d)*100)/100);
     setQty(it,nx+(unit?' '+unit:''),!!m);save();return render()}
@@ -1019,6 +1082,8 @@ document.addEventListener('click',async e=>{
     if(r.skip[k]){delete r.skip[k];toast('Back on for '+(k===todayK()?'today':'that day'))}
     else{r.skip[k]=1;const old=key(addDays(new Date(),-60));Object.keys(r.skip).forEach(x=>{if(x<old)delete r.skip[x]});toast(`😴 Rest day: ${r.name} skipped. Your streak is safe`)}
     save();return render()}
+  if(el=c('[data-resume]')){const r=S.routines.find(x=>x.id===el.dataset.resume);if(!r)return;resumeRoutine(r,el.dataset.pfrom);save();render();return toast(`${r.name} is back on`)}
+  if(el=c('[data-plen]')){const f=$('#pForm'),n=+el.dataset.plen;if(!f.from.value)f.from.value=todayK();f.to.value=n?key(addDays(parse(f.from.value),n-1)):'';return}
   if(el=c('[data-toggle]')){if(c('a'))return;const id=el.dataset.toggle,was=isDone(id,viewDate),xp=tickXP(id,viewDate);
     toggle(id,viewDate);floatXP(e.clientX,e.clientY,(was?'−':'+')+xp+' XP');if(!was)burst(e.clientX,e.clientY,id.startsWith('med:')?'meds':id.startsWith('prayer:')?'prayer':CAT2TH[idCat(id)]);
     if(id.startsWith('med:')){const m=S.meds.find(m=>m.id===id.slice(4).split('@')[0]);if(m&&medTracked(m)){m.stock=Math.max(0,Math.round((+m.stock+(was?1:-1)*(+m.perDose||1))*100)/100);save();if(!was&&+m.stock<=(+m.refillAt||0))setTimeout(()=>toast(`⚠️ ${m.name}: ${m.stock} left. Time to refill`),700)}}if(navigator.vibrate)navigator.vibrate(was?5:[10,30,10]);checkProgress();return renderToday()}
@@ -1031,6 +1096,8 @@ document.addEventListener('click',async e=>{
     case 'next':viewDate=addDays(viewDate,1);return renderToday();
     case 'today':viewDate=new Date();return renderToday();
     case 'newRoutine':return openRoutine();
+    case 'pauseMany':return openPause();
+    case 'closePause':return $('#pDlg').close();
     case 'closeDlg':return $('#rDlg').close();
     case 'editLinks':editLinks=!editLinks;return renderConnect();
     case 'ics':return routinesIcs();
@@ -1152,6 +1219,7 @@ document.addEventListener('change',e=>{
   if(t.id==='tutorAI'){S.lang.ai=t.value;return save()}
   if(t.id==='mFreq'){$('#mWeekly').classList.toggle('hidden',t.value!=='weekly');$('#mEvery').classList.toggle('hidden',t.value!=='interval');return}
   if(t.dataset&&t.dataset.tday!=null){const i=+t.dataset.tday,d=T_().days;if(t.checked&&!d.includes(i))d.push(i);if(!t.checked)T_().days=d.filter(x=>x!==i);syncTrainRoutine();const pv=$('#tPrev');if(pv)pv.innerHTML=tPrevHTML();return save()}
+  if(t.dataset&&t.dataset.psplit){const p=periodOf(key(viewDate));if(p){p[t.dataset.psplit]=+t.value;save();render()}return}
   if(t.id==='tUnit'){T_().unit=t.value;return save()}
   if(t.id==='tRestClock'){T_().restClock=t.checked;return save()}
   if(t.name==='act'&&t.form&&t.form.id==='fLang')return syncDuo();
@@ -1247,7 +1315,7 @@ const LANGS=[['Spanish','es-ES'],['French','fr-FR'],['German','de-DE'],['Italian
 const LEVELS=['A1 beginner','A2 elementary','B1 intermediate','B2 upper-intermediate','C1 advanced'];
 const ACTS=['Duolingo','Listening','Speaking','Reading','Writing','Tutor / class'];
 const todayK=()=>key(new Date());
-const langOn=()=>S.routines.some(r=>r.cat==='language');
+const langOn=()=>S.routines.some(r=>r.cat==='language'&&!pauseOn(r,todayK()));
 let RV=null; // active review session
 function dueCards(){
   const k=todayK(),deck=S.lang.deck;
@@ -1669,7 +1737,17 @@ const pEnd=p=>{const cap=key(addDays(parse(p.s),PMAX-1));if(p.e)return p.e;const
 const periodOf=k=>CY().periods.find(p=>k>=p.s&&k<=pEnd(p));
 const isPeriodDay=d=>{if(!S||!S.cycle||!S.cycle.on)return false;return !!periodOf(key(d))};
 const periodDayNo=d=>{const p=periodOf(key(d));return p?dayDiff(parse(p.s),d)+1:0};
-const prayersDue=d=>!!S.settings.prayers&&!(CY().pausePrayers&&isPeriodDay(d));
+// p.sp = first prayer paused on the start day (0 = whole day), p.ep = first prayer back on the end day (5 = none that day).
+// Without them the whole start/end day is paused, as before.
+function prayersOn(d){if(!S.settings.prayers)return [];if(!(CY().pausePrayers&&isPeriodDay(d)))return PRAYERS;
+  const k=key(d),p=periodOf(k);return PRAYERS.filter((x,i)=>(k===p.s&&p.sp!=null&&i<p.sp)||(p.e&&k===p.e&&p.ep!=null&&i>=p.ep))}
+const prayersDue=d=>prayersOn(d).length>0;
+const prayerPaused=d=>CY().pausePrayers&&isPeriodDay(d)&&prayersOn(d).length<5;
+// Today's default split: prayers whose time has already begun stay (prayed, or owed); the rest pause / come back.
+async function prayerSplitNow(){let t=null;try{t=await prayerTimes(new Date())}catch(e){}
+  const n=new Date(),now=`${pad(n.getHours())}:${pad(n.getMinutes())}`;
+  if(t&&t.Fajr)return PRAYERS.filter(p=>t[p]&&t[p]<=now).length;   // number of prayers whose time has started
+  const k=todayK();let i=0;while(i<5&&isDone('prayer:'+PRAYERS[i],n))i++;return i}
 const openPeriod=()=>CY().periods.find(p=>!p.e&&pEnd(p)>=todayK());
 const avg=a=>a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length):0;
 function cycleStats(){const c=CY(),ps=[...c.periods].sort((a,b)=>a.s<b.s?-1:1);
@@ -1683,8 +1761,12 @@ function cycleStats(){const c=CY(),ps=[...c.periods].sort((a,b)=>a.s<b.s?-1:1);
 const isPredicted=(k,st)=>{if(!st.next)return false;for(let i=0;i<3;i++){const s=key(addDays(st.next,i*st.cyc)),e=key(addDays(st.next,i*st.cyc+st.len-1));if(k>=s&&k<=e)return true}return false};
 function cycStart(k){const c=CY();if(periodOf(k))return toast('That day is already a period day');
   const o=openPeriod();if(o&&o.s<k)o.e=key(addDays(parse(k),-1));
-  c.periods.push({id:uid(),s:k,e:null});sortPeriods();save();toast(c.pausePrayers&&S.settings.prayers?'🌸 Logged. Prayers are paused until it ends':'🌸 Period logged');render()}
-function cycEnd(k){const o=openPeriod();if(!o)return toast('No period in progress');if(k<o.s)return toast('That is before it started');o.e=k;save();toast('Period ended. Prayers are back on Today');render()}
+  const np={id:uid(),s:k,e:null};c.periods.push(np);sortPeriods();
+  if(k===todayK()&&S.settings.prayers){prayerSplitNow().then(n=>{np.sp=n;save();render();if(n>0&&c.pausePrayers)toast(`🌸 Logged. ${PRAYERS.slice(0,n).join(', ')} still count${n===1?'s':''}; the rest are paused. Change it on Today`)})}
+  save();toast(c.pausePrayers&&S.settings.prayers?'🌸 Logged. Prayers are paused until it ends':'🌸 Period logged');render()}
+function cycEnd(k){const o=openPeriod();if(!o)return toast('No period in progress');if(k<o.s)return toast('That is before it started');o.e=k;
+  if(k===todayK()&&S.settings.prayers){prayerSplitNow().then(n=>{o.ep=Math.max(0,n-1);save();render()})}
+  save();toast('Period ended. Prayers are back on Today');render()}
 function renderCycle(){
   const c=CY(),box=$('#cycleBody');let h='';
   if(!c.on){box.innerHTML=`<div class="card"><h2>🌸 Cycle tracker</h2><p class="meta">Log your period and Kuestro pauses the 5 prayers on those days, so they don’t break your streaks or quests. It also predicts your next period from your history.</p><p class="meta">Everything stays on this device (and is encrypted if you set a passcode).</p><button class="btn full mt" data-act="cycOn">Turn on cycle tracking</button></div>`;return}
@@ -2195,11 +2277,19 @@ function monthlyReset(){let ch=false;
   S.todos.lists.forEach(l=>{if(l.kind!=='monthly')return;const p=mPeriod(l);
     S.todos.items.forEach(i=>{if(i.list===l.id&&!i.once&&!i.base){i.base=true;ch=true}});   // items from before fixed lists existed
     if(l.month&&l.month.length===7&&p.slice(0,7)===l.month){l.month=p;ch=true}   // old 'YYYY-MM' marker, same month: no reset
-    if(!l.month){l.month=p;ch=true;return}if(l.month===p)return;
-    S.todos.items.filter(i=>i.list===l.id).forEach(i=>{if(i.done)S.todos.items.push({...i,id:uid(),list:'_cleared'});
-      if(i.once)i.list='_gone';else{i.done=false;i.doneAt='';delete i.off;delete i.mq}});
-    S.todos.items=S.todos.items.filter(i=>i.list!=='_gone');l.month=p;l.logged='';ch=true});
+    if(!l.month){l.month=p;ch=true}
+    else if(l.month!==p){
+      S.todos.items.filter(i=>i.list===l.id).forEach(i=>{if(i.done)S.todos.items.push({...i,id:uid(),list:'_cleared',orig:i.id});
+        if(i.once)i.list='_gone';else{i.done=false;i.doneAt='';delete i.off;delete i.mq}});
+      S.todos.items=S.todos.items.filter(i=>i.list!=='_gone');l.month=p;l.logged='';ch=true}
+    // weekly items (bread, eggs…): bought once a week, so their tick clears every new week
+    const wk=key(weekRange()[0]);
+    S.todos.items.forEach(i=>{if(i.list!==l.id||i.every!=='week'||i.wk===wk)return;
+      if(i.done&&i.doneAt<wk){S.todos.items.push({...i,id:uid(),list:'_cleared',orig:i.id});i.done=false;i.doneAt=''}i.wk=wk;ch=true})});
   if(ch)save()}
+const mWeeks=l=>{const s0=parse(mPeriod(l));return Math.max(1,Math.round(dayDiff(s0,mNext(l))/7))};   // ~4 weeks in a month
+const timesBought=i=>{const l=tlist(i.list),st=mPeriod(l);return S.todos.items.filter(x=>x.orig===i.id&&x.done&&x.doneAt>=st).length+(i.done?1:0)};
+const perMonth=i=>i.every==='week'?mWeeks(tlist(i.list)):1;
 const tlist=id=>S.todos.lists.find(l=>l.id===id);
 const openTodos=()=>S.todos.items.filter(i=>!i.done&&tlist(i.list)&&!mHidden(i));
 const dueToday=()=>{const k=todayK();return openTodos().filter(i=>i.star||(i.due&&i.due<=k))};
@@ -2230,10 +2320,10 @@ function setQty(it,q,master){q=String(q||'').trim().slice(0,12);const l=tlist(it
   if(l&&l.kind==='monthly'&&it.base&&!master){if(q===String(it.qty||''))delete it.mq;else it.mq={p:mPeriod(l),q}}else{it.qty=q;delete it.mq}}
 const qtyStep=(i,master)=>{const q=master?(i.qty||''):qtyOf(i),ch=!master&&i.mq&&qtyOf(i)!==(i.qty||'');
   return `<span class="qstep${ch?' ch':''}" title="${ch?'Changed for this month (usual: '+esc(i.qty||'1')+')':'Quantity'}"><button type="button" data-tq="${i.id}|-1${master?'|m':''}" aria-label="Less">−</button><b data-tqty="${i.id}${master?'|m':''}" role="button" aria-label="Edit quantity">${esc(q||'1')}</b><button type="button" data-tq="${i.id}|1${master?'|m':''}" aria-label="More">+</button></span>`};
-function addTodo(listId,text,due,base){const p=parseTodo(text),l=tlist(listId);if(!p.text||!l)return null;const it={id:uid(),list:listId,text:p.text,qty:p.qty,price:p.price,star:p.star,due:due||p.due,done:false,doneAt:'',created:todayK()};if(l.kind==='monthly'){if(base)it.base=true;else it.once=mPeriod(l)}S.todos.items.push(it);return it}
+function addTodo(listId,text,due,base){const p=parseTodo(text),l=tlist(listId);if(!p.text||!l)return null;const it={id:uid(),list:listId,text:p.text,qty:p.qty,price:p.price,star:p.star,due:due||p.due,done:false,doneAt:'',created:todayK()};if(l.kind==='monthly'){if(base)it.base=true;else it.once=mPeriod(l);if(base&&/\s(weekly|every week|أسبوعي)\s*$/i.test(' '+text)){it.every='week';it.wk=key(weekRange()[0]);it.text=it.text.replace(/\s*(weekly|every week|أسبوعي)\s*$/i,'')}}S.todos.items.push(it);return it}
 const dueLabel=d=>{if(!d)return '';const n=dayDiff(new Date(),parse(d));return n<0?`<span class="due late">overdue</span>`:n===0?'<span class="due">today</span>':n===1?'<span class="due">tomorrow</span>':`<span class="due">${parse(d).toLocaleDateString(undefined,{day:'numeric',month:'short'})}</span>`};
 function todoRow(i,showList){const l=tlist(i.list),k=lkind(l),dated=k==='custom';
-  return `<div class="todo ${i.done?'done':''}" data-tx="${esc(normTodo(i.text))}"><button class="tchk" data-todo="${i.id}" aria-label="Done">✓</button><div class="grow"><div class="tt">${esc(i.text)}${!isShopKind(l)&&qtyOf(i)?` <span class="qty" data-tqty="${i.id}" role="button">×${esc(qtyOf(i))}</span>`:''}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}${i.once&&!showList?` <span class="pill" style="padding:1px 7px;font-size:11px">this month</span>`:''}</div>${(showList&&l)||i.due||(k==='bucket'&&i.done&&i.doneAt)?`<div class="meta">${showList&&l?esc(l.icon+' '+l.name)+' ':''}${dueLabel(i.done?'':i.due)}${k==='bucket'&&i.done&&i.doneAt?'✨ achieved '+parse(i.doneAt).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):''}</div>`:''}</div>
+  return `<div class="todo ${i.done?'done':''}" data-tx="${esc(normTodo(i.text))}"><button class="tchk" data-todo="${i.id}" aria-label="Done">✓</button><div class="grow"><div class="tt">${esc(i.text)}${!isShopKind(l)&&qtyOf(i)?` <span class="qty" data-tqty="${i.id}" role="button">×${esc(qtyOf(i))}</span>`:''}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}${i.once&&!showList?` <span class="pill" style="padding:1px 7px;font-size:11px">this month</span>`:''}${i.every==='week'&&k==='monthly'?` <span class="pill" style="padding:1px 7px;font-size:11px">🔁 weekly · ${timesBought(i)}/${perMonth(i)}</span>`:''}</div>${(showList&&l)||i.due||(k==='bucket'&&i.done&&i.doneAt)?`<div class="meta">${showList&&l?esc(l.icon+' '+l.name)+' ':''}${dueLabel(i.done?'':i.due)}${k==='bucket'&&i.done&&i.doneAt?'✨ achieved '+parse(i.doneAt).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):''}</div>`:''}</div>
     ${isShopKind(l)&&!i.done?qtyStep(i):''}${i.once&&!i.done&&!showList?`<button class="tb2" data-tbase=""${i.id}" aria-label="Keep every month" title="Keep every month">📌</button>`:''}${i.done?'':`<button class="tb2 ${i.star?'on':''}" data-tstar="${i.id}" aria-label="Important">★</button>${dated||i.due?`<button class="tb2" data-tdue="${i.id}" aria-label="Due date">📅</button>`:''}`}<button class="tb2" data-tdel="${i.id}" aria-label="Delete">×</button></div>`}
 function todoTodayCard(){
   monthlyReset();const due=dueToday(),rest=openTodos().filter(i=>!due.includes(i)&&!['monthly','bucket'].includes(lkind(tlist(i.list)))),items=due.concat(rest),open=items.length;
@@ -2258,12 +2348,12 @@ function renderTodos(){
   h+=`<form id="fTodo" class="card row"><input name="t" placeholder="${ph}" autocomplete="off" enterkeyhint="done">${L?'':`<select name="l" style="flex:0 0 34%">${S.todos.lists.map(l=>`<option value="${l.id}">${esc(l.icon)} ${esc(l.name)}</option>`).join('')}</select>`}<button class="btn" style="flex:0 0 auto">Add</button></form><p id="todoHint" class="meta hidden" style="margin:-6px 4px 10px"></p>`;
   const master=K==='monthly'&&TLMASTER===L.id;
   if(master){const base=S.todos.items.filter(i=>i.list===L.id&&i.base);
-    h+=`<div class="card"><div class="sec-h" style="margin:0"><span>📋 Your monthly list (${base.length})</span><button class="pill" data-act="tlMaster">✓ Done</button></div><p class="meta">These come back every month on day ${mResetDay(L)}. Things you add here stay on the list; × removes them for good. Quantities here are your usual amounts; change one on the normal list to change it for this month only.</p>${base.map(i=>`<div class="todo" data-tx="${esc(normTodo(i.text))}"><div class="grow"><div class="tt">${esc(i.text)}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}</div></div>${qtyStep(i,true)}<button class="tb2" data-tdel="${i.id}" aria-label="Remove">×</button></div>`).join('')||'<div class="empty">Add the things you buy every month.</div>'}</div>`;
+    h+=`<div class="card"><div class="sec-h" style="margin:0"><span>📋 Your monthly list (${base.length})</span><button class="pill" data-act="tlMaster">✓ Done</button></div><p class="meta">These come back every month on day ${mResetDay(L)}. Things you add here stay on the list; × removes them for good. Quantities here are your usual amounts; change one on the normal list to change it for this month only. Tap 🗓️ Monthly to switch an item to 🔁 Weekly (bought every week, e.g. bread).</p>${base.map(i=>`<div class="todo" data-tx="${esc(normTodo(i.text))}"><div class="grow"><div class="tt">${esc(i.text)}${i.price?` <span class="meta">${esc(S.money.cur)} ${esc(i.price)}</span>`:''}</div></div><button type="button" class="pill" style="flex:0 0 auto;margin-right:4px" data-tevery="${i.id}" title="How often you buy it">${i.every==='week'?'🔁 Weekly':'🗓️ Monthly'}</button>${qtyStep(i,true)}<button class="tb2" data-tdel="${i.id}" aria-label="Remove">×</button></div>`).join('')||'<div class="empty">Add the things you buy every month.</div>'}</div>`;
     $('#todosBody').innerHTML=h;return}
   const items=L?S.todos.items.filter(i=>i.list===L.id&&!mHidden(i)):S.todos.items.filter(i=>tlist(i.list)&&(i.done?i.doneAt===k&&(i.star||i.due):(i.star||(i.due&&i.due<=k))));
   const open=items.filter(i=>!i.done).sort((a,b)=>(b.star-a.star)||((a.due||'9')>(b.due||'9')?1:-1)),done=items.filter(i=>i.done);
-  const shop=isShopKind(L),cost=a=>a.reduce((s,i)=>s+(+i.price||0)*qtyN(i),0);
-  if(K==='monthly'&&items.length){const ps=parse(mPeriod(L)),fd=x=>x.toLocaleDateString(undefined,{day:'numeric',month:'short'}),mon=mResetDay(L)===1?ps.toLocaleDateString(undefined,{month:'long'}):fd(ps)+' – '+fd(addDays(mNext(L),-1)),all=cost(items),got=cost(done);
+  const shop=isShopKind(L),cost=a=>a.reduce((s,i)=>s+(+i.price||0)*qtyN(i),0),mcost=a=>a.reduce((s,i)=>s+(+i.price||0)*qtyN(i)*(K==='monthly'?perMonth(i):1),0),mgot=a=>a.reduce((s,i)=>s+(+i.price||0)*qtyN(i)*(i.every==='week'?timesBought(i):i.done?1:0),0);
+  if(K==='monthly'&&items.length){const ps=parse(mPeriod(L)),fd=x=>x.toLocaleDateString(undefined,{day:'numeric',month:'short'}),mon=mResetDay(L)===1?ps.toLocaleDateString(undefined,{month:'long'}):fd(ps)+' – '+fd(addDays(mNext(L),-1)),all=mcost(items),got=mgot(items);
     const nx=mNext(L).toLocaleDateString(undefined,{day:'numeric',month:'short'});
     h+=`<div class="card"><div class="sec-h" style="margin:0"><span>🗓️ ${esc(mon)}: ${done.length} of ${items.length} got</span>${all?`<b>${fmtMoney(all)}</b>`:''}</div><div class="bar mt"><i style="width:${Math.round(done.length/items.length*100)}%"></i></div><div class="meta mt">${all?`${fmtMoney(got)} bought · ${fmtMoney(all-got)} to go. `:''}Starts again from your monthly list on ${esc(nx)}. Adding or × here changes this month only.</div></div>`}
   if(K==='bucket'&&items.length)h+=`<div class="card"><div class="sec-h" style="margin:0"><span>🌟 ${done.length} of ${items.length} achieved</span></div><div class="bar mt"><i style="width:${Math.round(done.length/items.length*100)}%"></i></div></div>`;
@@ -2495,7 +2585,7 @@ function periodStats(days){
     if(st.total&&st.done===st.total)P.perfect++;if(st.total&&st.done/st.total>=.5)P.good++;
     if(st.total&&(!P.best||st.pct>P.best.pct))P.best={d,pct:st.pct};
     S.routines.forEach(r=>{if(!isDue(r,d))return;const dn=isDone(r.id,d),o=P.per[r.id]=P.per[r.id]||{r,due:0,dn:0},c=P.cat[r.cat]=P.cat[r.cat]||{due:0,dn:0};o.due++;c.due++;if(dn){o.dn++;c.dn++}});
-    if(prayersDue(d)){const n=prayedCount(d),c=P.cat.prayer=P.cat.prayer||{due:0,dn:0};P.prDue+=5;P.pr+=n;if(n===5)P.pr5++;c.due+=5;c.dn+=n}
+    if(prayersDue(d)){const pd=prayersOn(d),n=pd.filter(p=>isDone('prayer:'+p,d)).length,c=P.cat.prayer=P.cat.prayer||{due:0,dn:0};P.prDue+=pd.length;P.pr+=n;if(n===pd.length)P.pr5++;c.due+=pd.length;c.dn+=n}
     dosesOn(d).forEach(x=>{const c=P.cat.meds=P.cat.meds||{due:0,dn:0};c.due++;if(isDone(x.id,d))c.dn++});
   });
   const ks=new Set(days.map(key)),L=S.logs.filter(l=>ks.has(l.date)),sum=(t,f)=>L.filter(l=>l.type===t).reduce((a,l)=>a+(f?(+l[f]||0):1),0);
@@ -2560,8 +2650,8 @@ const fmtN=n=>(+n).toLocaleString(undefined,{maximumFractionDigits:1});
 // Daily page goal comes from your reading routine's name ("Read 1 page", "Read 10 pages"); 20 if it doesn't say
 const pageGoal=()=>{for(const r of S.routines)if(r.cat==='reading'){const m=String(r.name).match(/(\d+)\s*(?:pages?|صفح)/i);if(m&&+m[1]>0)return +m[1]}return 20};
 const DAILY=[
-  {id:'pray5',icon:'🕌',t:'Pray all 5 prayers',xp:50,ok:d=>prayersDue(d||new Date()),p:d=>[prayedCount(d),5]},
-  {id:'fajr',icon:'🌅',t:'Start strong: pray Fajr',xp:20,ok:d=>prayersDue(d||new Date()),p:d=>[+isDone('prayer:Fajr',d),1]},
+  {id:'pray5',icon:'🕌',get t(){const n=prayersOn(new Date()).length;return n===5?'Pray all 5 prayers':`Pray today’s ${n} prayer${n===1?'':'s'}`},xp:50,ok:d=>prayersDue(d||new Date()),p:d=>{const pd=prayersOn(d);return [pd.filter(p=>isDone('prayer:'+p,d)).length,pd.length]}},
+  {id:'fajr',icon:'🌅',t:'Start strong: pray Fajr',xp:20,ok:d=>prayersOn(d||new Date()).includes('Fajr'),p:d=>[+isDone('prayer:Fajr',d),1]},
   {id:'skin',icon:'🧴',t:'Glow up: finish all skin care',xp:30,ok:d=>catDue(d,'skincare').length>0,p:d=>[catDone(d,'skincare'),catDue(d,'skincare').length]},
   {id:'move',icon:'💪',t:'Move your body: log a run or workout',xp:40,ok:d=>{d=d||new Date();return S.routines.some(r=>['exercise','running'].includes(r.cat)&&isDue(r,d))||logsOn(key(d),'run').length+logsOn(key(d),'workout').length>0},   // only on days with training, a run or a workout planned (rest days don't count)
   p:d=>[Math.min(1,logsOn(key(d),'run').length+logsOn(key(d),'workout').length),1]},
@@ -2569,7 +2659,7 @@ const DAILY=[
   {id:'meals',icon:'🥗',t:'Log 3 meals',xp:30,ok:()=>true,p:d=>[Math.min(3,logsOn(key(d),'meal').length),3]},
   {id:'steps',icon:'👣',t:'Walk 8,000 steps',xp:40,ok:()=>Object.keys(S.health).length>0,p:d=>[Math.min(8000,(S.health[key(d)]||{}).steps||0),8000]},
   {id:'five',icon:'⚡',t:'Knock out 5 routines',xp:25,ok:d=>S.routines.filter(r=>isDue(r,d)).length>=5,p:d=>[Math.min(5,S.routines.filter(r=>isDue(r,d)&&isDone(r.id,d)).length),5]},
-  {id:'duo',lang:1,icon:'🦉',t:'Do your Duolingo lesson',xp:30,ok:langOn,p:d=>[Math.min(1,S.logs.filter(l=>l.type==='lang'&&l.date===key(d)&&/duolingo/i.test(l.act)).length+S.routines.filter(r=>r.cat==='language'&&/duolingo/i.test(r.name)&&isDone(r.id,d)).length),1]},
+  {id:'duo',lang:1,icon:'🦉',t:'Do your Duolingo lesson',xp:30,ok:()=>langOn()&&!S.routines.some(r=>r.cat==='language'&&/duolingo/i.test(r.name)&&pauseOn(r,todayK())),p:d=>[Math.min(1,S.logs.filter(l=>l.type==='lang'&&l.date===key(d)&&/duolingo/i.test(l.act)).length+S.routines.filter(r=>r.cat==='language'&&/duolingo/i.test(r.name)&&isDone(r.id,d)).length),1]},
   {id:'srs',lang:1,icon:'🧠',t:'Clear all your due flashcards',xp:30,ok:()=>S.lang.deck.length>0&&(dueCards().length>0||(S.lang.reviews[todayK()]||0)>0),p:d=>{const r=S.lang.reviews[key(d)]||0;return [r,r+dueCards().length]}},
   {id:'words5',lang:1,icon:'✍️',t:'Add 5 new words to your deck',xp:25,ok:langOn,p:d=>[Math.min(5,S.lang.deck.filter(c=>c.added===key(d)).length),5]},
   {id:'langmin',lang:1,icon:'🗣️',t:'Hit your daily language goal',xp:30,ok:langOn,p:d=>[Math.min(S.lang.goal,langMinOn(key(d))),S.lang.goal]},
@@ -2587,7 +2677,7 @@ const WEEKLY=[
   {id:'lang90',lang:1,icon:'🌍',t:'Practice your language 90 min',xp:150,ok:langOn,p:ds=>[Math.min(90,ds.reduce((a,d)=>a+langMinOn(key(d)),0)),90]},
   {id:'words25',lang:1,icon:'📇',t:'Add 25 new words',xp:120,ok:langOn,p:ds=>{const ks=new Set(ds.map(key));return [Math.min(25,S.lang.deck.filter(c=>ks.has(c.added)).length),25]}},
   {id:'rev100',lang:1,icon:'🧠',t:'Review 100 flashcards',xp:120,ok:()=>S.lang.deck.length>0,p:ds=>[Math.min(100,ds.reduce((a,d)=>a+(S.lang.reviews[key(d)]||0),0)),100]},
-  {id:'train5',icon:'🏋️',t:'Finish every training day this week',xp:200,ok:()=>T_().plan.length>0&&(T_().mode==='cycle'||T_().days.length>0),p:ds=>{const wk=new Set(ds.map(key)),n=new Set(T_().sessions.filter(x=>wk.has(x.date)).map(x=>x.date)).size,tgt=Math.max(1,ds.filter(d=>isTrainDay(d)).length);return [Math.min(n,tgt),tgt]}},
+  {id:'train5',icon:'🏋️',t:'Finish every training day this week',xp:200,ok:()=>T_().plan.length>0&&(T_().mode==='cycle'||T_().days.length>0)&&range(...weekRange()).some(d=>isTrainDay(d)&&!trainPaused(d)),p:ds=>{const wk=new Set(ds.map(key)),n=new Set(T_().sessions.filter(x=>wk.has(x.date)).map(x=>x.date)).size,tgt=Math.max(1,ds.filter(d=>isTrainDay(d)&&!trainPaused(d)).length);return [Math.min(n,tgt),tgt]}},
   {id:'meds7',icon:'💊',t:'Every dose, every day this week',xp:150,ok:()=>(S.meds||[]).some(m=>m.active!==false),p:ds=>{const days=ds.filter(d=>dosesOn(d).length);return [days.filter(d=>dosesOn(d).every(x=>isDone(x.id,d))).length,days.length]}},
   {id:'todo15',icon:'✅',t:'Complete 15 to-dos',xp:120,ok:()=>S.todos.items.length>0,p:ds=>{const ks=new Set(ds.map(key));return [Math.min(15,S.todos.items.filter(i=>i.done&&ks.has(i.doneAt)).length),15]}},
   {id:'meal14',icon:'🍽️',t:'Log 14 meals',xp:100,ok:()=>true,p:ds=>[Math.min(14,sumLogs(ds,'meal')),14]},
@@ -2603,7 +2693,7 @@ function activeQuests(){
   const dClaimed=out.filter(q=>q.claimed).length;
   mk('d',`${k}:chest`,{icon:'🎁',t:'Daily chest: claim all 3 quests',xp:50},[dClaimed,3],{chest:1});
   {const ds=dosesOn(now);if(ds.length)mk('d',`${k}:meds`,{icon:'💊',t:'Take all your medications',xp:30},[ds.filter(x=>isDone(x.id,now)).length,ds.length])}
-  if(isTrainDay(now)&&T_().plan.length)mk('d',`${k}:train`,{icon:'🏋️',t:`Train today: ${(sessionsOn(k)[0]||nextW()).name}`,xp:40},[Math.min(1,sessionsOn(k).length),1]);
+  if(isTrainDay(now)&&!trainPaused(now)&&T_().plan.length)mk('d',`${k}:train`,{icon:'🏋️',t:`Train today: ${(sessionsOn(k)[0]||nextW()).name}`,xp:40},[Math.min(1,sessionsOn(k).length),1]);
   {const k2=todayK(),dn=S.todos.items.filter(i=>i.done&&i.doneAt===k2&&i.due&&i.due<=k2).length,op=openTodos().filter(i=>i.due&&i.due<=k2).length;if(dn+op)mk('d',`${k}:todos`,{icon:'📋',t:"Finish today's to-dos",xp:30},[dn,dn+op])}
   mk('d',`${k}:perfect`,{icon:'🌟',t:'Bonus: perfect day, 100% of everything',xp:100},(()=>{const s=dayStats(now);return [s.done,s.total]})(),{bonus:1});
   const [ws,we]=weekRange(now),wk=key(ws),wdays=range(ws,now);
