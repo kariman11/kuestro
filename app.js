@@ -238,7 +238,7 @@ function renderToday(){
   if(isToday)h+=todoTodayCard()+moneyTodayCard();
   if(isToday){
     const dq=activeQuests().filter(q=>q.scope==='d'&&!q.bonus);
-    h+=`<div class="card"><div class="sec-h"><span>🎯 Today's quests</span><button class="pill" data-act="goQuests">All quests ›</button></div>${dq.map(questHTML).join('')}</div>`;
+    h+=endedQuestsHTML()+`<div class="card"><div class="sec-h"><span>🎯 Today's quests</span><button class="pill" data-act="goQuests">All quests ›</button></div>${dq.map(questHTML).join('')}</div>`;
   }
   const hd=S.health[k];
   if(hd)h+=`<div class="card"><div class="sec-h"><span>❤️ Health</span><span class="meta">from Apple Health</span></div><div class="hstats">${esc(healthLine(hd))}</div></div>`;
@@ -2690,6 +2690,8 @@ function activeQuests(){
   const mix=(pool,seed)=>{const g=pool.filter(q=>!q.lang),l=pool.filter(q=>q.lang);return l.length?pick(g,2,seed).concat(pick(l,1,seed+7)):pick(g,3,seed)};
   const daily=mix(DAILY.filter(q=>q.ok(now)),hashStr(k+'|'+(S.rerolls[k]||0)));
   daily.forEach(q=>mk('d',`${k}:${q.id}`,q,q.p(now)));
+  const weekly=mix(WEEKLY.filter(q=>q.ok()&&!['train5','meds7'].includes(q.id)),hashStr('w'+key(weekRange(now)[0])));
+  noteQuests(k,daily.map(q=>q.id),weekly.map(q=>q.id));
   const dClaimed=out.filter(q=>q.claimed).length;
   mk('d',`${k}:chest`,{icon:'🎁',t:'Daily chest: claim all 3 quests',xp:50},[dClaimed,3],{chest:1});
   {const ds=dosesOn(now);if(ds.length)mk('d',`${k}:meds`,{icon:'💊',t:'Take all your medications',xp:30},[ds.filter(x=>isDone(x.id,now)).length,ds.length])}
@@ -2698,13 +2700,50 @@ function activeQuests(){
   mk('d',`${k}:perfect`,{icon:'🌟',t:'Bonus: perfect day, 100% of everything',xp:100},(()=>{const s=dayStats(now);return [s.done,s.total]})(),{bonus:1});
   const [ws,we]=weekRange(now),wk=key(ws),wdays=range(ws,now);
   const fixedW=['train5','meds7'];
-  mix(WEEKLY.filter(q=>q.ok()&&!fixedW.includes(q.id)),hashStr('w'+wk)).forEach(q=>mk('w',`${wk}:${q.id}`,q,q.p(wdays)));
+  weekly.forEach(q=>mk('w',`${wk}:${q.id}`,q,q.p(wdays)));
   WEEKLY.filter(q=>fixedW.includes(q.id)&&q.ok()).forEach(q=>mk('w',`${wk}:${q.id}`,q,q.p(wdays)));
   const ms=new Date(now.getFullYear(),now.getMonth(),1),me=new Date(now.getFullYear(),now.getMonth()+1,0),mkey=k.slice(0,7);
   let total=0,hits=0;range(ms,me).forEach(d=>{const s=dayStats(d);total+=s.total;if(key(d)<=k)hits+=s.done});
   const hp=Math.max(10,Math.round(total*.7)),boss=BOSSES[hashStr(mkey)%BOSSES.length];
   mk('m',`${mkey}:boss`,{icon:boss[0],t:`Defeat ${boss[1]}`,xp:500},[Math.min(hits,hp),hp],{boss,ends:me});
   return out;
+}
+// Remember which quests each day offered, so they can still be claimed the day after (today and yesterday are kept).
+function noteQuests(k,d,w){
+  const Q=S.qDay=S.qDay||{},v={d,w};if(JSON.stringify(Q[k])===JSON.stringify(v))return;
+  Q[k]=v;const y=key(addDays(parse(k),-1));Object.keys(Q).forEach(x=>{if(x<y)delete Q[x]});save();
+}
+// Quests that ended last night, finished but not claimed: yesterday's, plus last week's or last month's when yesterday closed it.
+function endedQuests(){
+  const now=new Date(),y=addDays(now,-1),k=key(y),saved=(S.qDay||{})[k],out=[];
+  const got=id=>S.claimed[id]!=null,seen=id=>got(id)||!!S.qSeen[id];
+  const mk=(scope,id,q,[cur,target],extra={})=>{const qk=`${scope}:${id}`;out.push({key:qk,scope,icon:q.icon,t:q.t,xp:q.xp,cur,target,done:target>0&&cur>=target,claimed:got(qk),...extra})};
+  // no saved list (first day after the update): the ones known to be finished, then the likely rest
+  const ids=(list,scope,pk,pool)=>saved?saved[scope].map(id=>list.find(q=>q.id===id)).filter(Boolean)
+    :[...new Set([...list.filter(q=>got(`${scope}:${pk}:${q.id}`)),...list.filter(q=>seen(`${scope}:${pk}:${q.id}`)),...pool()])].slice(0,3);
+  const mix=(pool,seed)=>{const g=pool.filter(q=>!q.lang),l=pool.filter(q=>q.lang);return l.length?pick(g,2,seed).concat(pick(l,1,seed+7)):pick(g,3,seed)};
+  const fixedW=['train5','meds7'];
+  ids(DAILY,'d',k,()=>mix(DAILY.filter(q=>q.ok(y)),hashStr(k+'|'+(S.rerolls[k]||0)))).forEach(q=>{
+    let p=q.p(y);if(q.id==='srs')p=[seen(`d:${k}:srs`)?Math.max(1,p[0]):0,Math.max(1,p[0])];   // cards due now say nothing about yesterday
+    mk('d',`${k}:${q.id}`,q.id==='pray5'?{...q,t:p[1]===5?'Pray all 5 prayers':`Pray the day’s ${p[1]} prayer${p[1]===1?'':'s'}`,icon:q.icon,xp:q.xp}:q,p)});
+  const three=out.slice();
+  mk('d',`${k}:chest`,{icon:'🎁',t:'Daily chest: claim all 3 quests',xp:50},[three.filter(q=>q.claimed).length,3],{chest:1,open:three.length===3&&three.every(q=>q.done||q.claimed)});
+  {const ds=dosesOn(y);if(ds.length)mk('d',`${k}:meds`,{icon:'💊',t:'Take all your medications',xp:30},[ds.filter(x=>isDone(x.id,y)).length,ds.length])}
+  if(isTrainDay(y)&&!trainPaused(y)&&sessionsOn(k).length)mk('d',`${k}:train`,{icon:'🏋️',t:`Train: ${sessionsOn(k)[0].name}`,xp:40},[1,1]);
+  {const L=S.todos.items.filter(i=>i.due&&i.due<=k&&tlist(i.list)&&!mHidden(i)),dn=L.filter(i=>i.done&&i.doneAt===k).length,op=L.filter(i=>!i.done||i.doneAt>k).length;if(dn)mk('d',`${k}:todos`,{icon:'📋',t:"Finish the day's to-dos",xp:30},[dn,dn+op])}
+  mk('d',`${k}:perfect`,{icon:'🌟',t:'Bonus: perfect day, 100% of everything',xp:100},(()=>{const s=dayStats(y);return [s.done,s.total]})(),{bonus:1});
+  const [ws,we]=weekRange(y),wk=key(ws);
+  if(key(we)===k){const wd=range(ws,we);
+    ids(WEEKLY,'w',wk,()=>mix(WEEKLY.filter(q=>q.ok()&&!fixedW.includes(q.id)),hashStr('w'+wk))).concat(WEEKLY.filter(q=>fixedW.includes(q.id))).forEach(q=>{
+      if(q.id==='train5'&&!wd.some(d=>isTrainDay(d)&&!trainPaused(d)))return;mk('w',`${wk}:${q.id}`,q,q.p(wd))})}
+  if(now.getDate()===1){const ms=new Date(y.getFullYear(),y.getMonth(),1),mkey=k.slice(0,7);let total=0,hits=0;range(ms,y).forEach(d=>{const s=dayStats(d);total+=s.total;hits+=s.done});
+    const hp=Math.max(10,Math.round(total*.7)),boss=BOSSES[hashStr(mkey)%BOSSES.length];mk('m',`${mkey}:boss`,{icon:boss[0],t:`Defeat ${boss[1]}`,xp:500},[Math.min(hits,hp),hp])}
+  return out;
+}
+function endedQuestsHTML(){   // shown only while something is left to claim
+  const L=endedQuests().filter(q=>q.done||q.claimed||q.open);if(!L.some(q=>!q.claimed))return '';
+  const big=L.some(q=>q.scope!=='d');
+  return `<div class="card" data-cid="ended-quests"><div class="sec-h"><span>⏪ ${big?'Finished, not claimed':'Yesterday’s quests'}</span><span class="meta">today only</span></div>${L.map(questHTML).join('')}</div>`;
 }
 function baseXP(){
   const catOf={};S.routines.forEach(r=>catOf[r.id]=r.cat);let x=0;
@@ -2794,6 +2833,7 @@ function renderQuests(){
   let h=statusHTML();
   h+=`<button class="btn ghost full" style="margin-bottom:12px" data-act="goProgress">📈 Weekly & monthly progress</button>`;
   if(!hasArt(S.hero))h+=`<button class="card arttip" data-act="goHero"><b>🖼️ Make your character a real anime illustration</b><span class="meta">Upload your art and it becomes your hero card ›</span></button>`;
+  h+=endedQuestsHTML();
   h+=`<div class="card"><div class="sec-h"><span>☀️ Daily quests</span><span class="meta">reset in ${hrs}h</span></div>${daily.map(questHTML).join('')}${canReroll?`<button class="linkbtn" data-act="reroll">🎲 Don't like these? Swap today's quests (once a day)</button>`:''}</div>`;
   h+=`<div class="card"><div class="sec-h"><span>📅 Weekly quests</span><span class="meta">${wleft} day${wleft===1?'':'s'} left</span></div>${qs.filter(q=>q.scope==='w').map(questHTML).join('')}</div>`;
   h+=`<div class="card boss ${boss.done?'slain':''}"><div class="sec-h"><span>⚔️ Monthly boss</span><span class="meta">${mleft} day${mleft===1?'':'s'} left</span></div>
@@ -2809,7 +2849,7 @@ function renderQuests(){
   $('#questsBody').innerHTML=h;
 }
 function claimQuest(qk,x,y){
-  const q=activeQuests().find(q=>q.key===qk);if(!q||!q.done||q.claimed)return;
+  const q=activeQuests().concat(endedQuests()).find(q=>q.key===qk);if(!q||!q.done||q.claimed)return;
   S.claimed[qk]=q.xp;showQC({theme:qTheme(qk),title:q.scope==='m'?'BOSS DEFEATED!':q.chest?'TREASURE!':'QUEST CLEAR!',qtitle:q.t,xp:q.xp});
   checkProgress();render();
 }

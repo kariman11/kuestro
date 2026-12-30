@@ -62,6 +62,7 @@ Upload the changed files again and change the version in `sw.js` (for example `k
 - **Levels & titles:** 🌱 Beginner → 🧭 Seeker (3) → 🛡️ Disciplined (5) → ⚔️ Warrior (8) → 🏅 Champion (12) → 🦁 Master (16) → 👑 Legend (20).
 - **Daily quests:** 3 new ones every day, picked from what you actually have scheduled. Claim all 3 to open the 🎁 daily chest. There's also a 🌟 perfect-day bonus, and you can swap your quests once a day.
 - **Weekly quests:** 3 bigger goals, e.g. run 15 km, 3 workouts, all 5 prayers on 5 days.
+- **Forgot to claim?** Quests you finished yesterday can still be claimed today, from the **⏪ Yesterday's quests** card on Today and Quests. That includes the chest, and last week's quests or last month's boss when yesterday was the final day.
 - **Monthly boss:** each routine and prayer you finish this month is a hit. Defeat it for +500 XP.
 - **Badges:** 16 to unlock (streaks, perfect days, 100 prayers, 50 km, 500 pages…).
 - **Streak 🔥:** a day counts when at least half of its routines are done.
